@@ -2084,3 +2084,13 @@ def test_mic_opens_only_for_ptt():
 def test_skin_layout_names_correct_echo_tg():
     js = (Path(__file__).resolve().parent.parent / "fmnetweb/static/layout.js").read_text(encoding="utf-8")
     assert "Echotest-TG 9990 " in js and "99837" not in js
+
+
+def test_favourite_switch_checkbox_in_every_skin():
+    """Standard (extras.js) und Farb-Skins (layout.js) brauchen beide das Häkchen „Sofort“."""
+    static = Path(__file__).resolve().parent.parent / "fmnetweb/static"
+    for name in ("extras.js", "layout.js"):
+        js = (static / name).read_text(encoding="utf-8")
+        assert "ensureSwitchCheckbox(li, tg);" in js, name
+        assert "favorite_switch_tgs: list" in js, name
+        assert "payload.favorite_switch_tgs = sw" in js, name

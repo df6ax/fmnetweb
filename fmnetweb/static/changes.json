@@ -2,7 +2,7 @@
   {
     "build": 34, "version": "2.2.0", "date": "2026-12-24",
     "de": [
-      "Wichtig: Dieses Update baut SvxLink neu. Das dauert je nach Gerät Minuten bis Stunden. Bitte nicht ausschalten, auch wenn die Seite „Keine Rückmeldung“ meldet; so lange läuft die alte Version weiter",
+      "Wichtig: Dieses Update baut SvxLink neu. Meist dauert das nur wenige Minuten, auf manchen kleinen Geräten aber mehrere Stunden. Bitte nicht ausschalten, auch wenn die Seite „Keine Rückmeldung“ meldet; so lange läuft die alte Version weiter",
       "Vollerer Klang: feste Tonfilter entfernt, Hochpass, Tiefpass und Sende-Bitrate einstellbar (von Jörg, DK8DE)",
       "Auf Wunsch von selbst zu Favoriten („Sofort“) und Buddys (zwei Sterne) wechseln und zurückkehren (von Jörg, DK8DE)",
       "SSTV-Bilder in einer gemeinsamen Galerie, auf Wunsch auch ohne offenen Browser (von Jörg, DK8DE)",
@@ -10,7 +10,7 @@
       "Neu in den Einstellungen: Systemüberwachung, Netzwerk und WLAN, Herunterfahren und Neustart, Audio-API für andere Programme (von Jörg, DK8DE)"
     ],
     "en": [
-      "Important: this update rebuilds SvxLink. Depending on the device this takes minutes to hours. Please do not switch it off, even if the page reports “no response”; the old version keeps running meanwhile",
+      "Important: this update rebuilds SvxLink. This usually takes only a few minutes, but several hours on some small devices. Please do not switch it off, even if the page reports “no response”; the old version keeps running meanwhile",
       "Fuller sound: fixed audio filters removed; high-pass, low-pass and transmit bitrate can be set (by Jörg, DK8DE)",
       "Optionally switch to favourites (“Auto”) and buddies (two stars) automatically and return afterwards (by Jörg, DK8DE)",
       "SSTV pictures in one shared gallery, optionally even without an open browser (by Jörg, DK8DE)",

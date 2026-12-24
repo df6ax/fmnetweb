@@ -533,6 +533,8 @@
     'z. B. DL1ABC-W': 'e.g. DL1ABC-W',
     'z. B. DL1ABC-10': 'e.g. DL1ABC-10',
     'z. B. JO41ca': 'e.g. JO41ca',
+    'z. B. 51.0061': 'e.g. 51.0061',
+    'z. B. 8.2106': 'e.g. 8.2106',
     'z. B. dl1abc.de': 'e.g. dl1abc.de',
 
     // Einstellungen – Meldungen (settings.js)
