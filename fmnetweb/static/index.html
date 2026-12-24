@@ -16,8 +16,8 @@
   <header id="head" class="head offline">
     <div class="status"><span id="dot" class="dot warn"></span><span id="status" class="status-text">Verbinde …</span><span id="mute" class="mute" title="Ton startet beim ersten Klick" aria-label="Ton startet beim ersten Klick">🔇</span></div>
     <span id="head-ver" class="head-ver" title="FMNetWeb-Version"></span>
-    <span class="lang-switch" aria-label="Sprache"></span>
-    <button id="link" class="link-btn on" type="button" aria-pressed="true" title="Verbindung zum Funknetz ausschalten" aria-label="Verbindung zum Funknetz ausschalten">⏻</button>
+    <button id="tablet" class="tablet-btn" type="button" aria-pressed="false" title="Tablet-Ansicht" aria-label="Tablet-Ansicht"><span class="tablet-icon" aria-hidden="true"></span></button>
+    <button id="link" class="link-btn on" type="button" aria-pressed="true" title="Verbindung zum Funknetz ausschalten" aria-label="Verbindung zum Funknetz ausschalten"><span class="link-icon" aria-hidden="true"></span></button>
     <a id="gear" class="gear" href="/settings" title="Einstellungen" aria-label="Einstellungen"><span class="gear-icon" aria-hidden="true"></span><span id="upd-dot" class="upd-dot hidden" aria-hidden="true"></span></a>
   </header>
 
@@ -43,10 +43,10 @@
       </div>
     </section>
 
-    <section id="hist" class="hist" aria-label="Zuletzt auf dieser TG gehört">
-      <div id="hist-title" class="hist-title">ZULETZT AUF DIESER TG</div>
+    <details id="hist" class="hist more" aria-label="Zuletzt auf dieser TG gehört">
+      <summary id="hist-title" class="hist-title"><span class="list-head"><span class="list-ico list-ico-hist" aria-hidden="true"></span><span class="hist-title-text">Zuletzt auf dieser TG</span></span></summary>
       <ol id="hist-list" class="hist-list"></ol>
-    </section>
+    </details>
 
     <div class="keys">
       <button id="k-prev" class="key" type="button" title="Vorherige Favoriten-TG">◀ TG</button>
@@ -54,6 +54,7 @@
       <button id="k-fav-add" class="key" type="button">TG Speicher</button>
       <button id="k-enter" class="key" type="button">TG eingeben</button>
       <button id="k-scan" class="key" type="button" aria-pressed="false">Suchlauf</button>
+      <button id="k-vol" class="key key-vol" type="button" title="Lautstärke" aria-label="Lautstärke" aria-haspopup="dialog" aria-controls="vol-dialog"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.2a4.2 4.2 0 0 1 0 7.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M18.4 5.8a7.2 7.2 0 0 1 0 12.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
       <button id="k-next" class="key" type="button" title="Nächste Favoriten-TG">TG ▶</button>
     </div>
 
@@ -63,11 +64,14 @@
       <div id="ptt-count" class="ptt-count"></div>
     </div>
 
-    <section class="mon-card" id="mon">
-      <div class="mon-title" id="mon-sum">Monitor</div>
+    <!-- Buddy-Hinweis direkt unter SENDEN, im Steuerungsabschnitt -->
+    <div id="buddy-bar" class="buddy-bar hidden" aria-live="polite"></div>
+
+    <details class="mon-card more" id="mon">
+      <summary class="mon-title" id="mon-sum"><span class="list-head"><span class="list-ico list-ico-mon" aria-hidden="true"></span><span class="mon-sum-text">Monitor</span></span></summary>
       <ul id="monitor" class="plain"></ul>
       <div class="muted" id="favs"></div>
-    </section>
+    </details>
   </div>
 
   <div class="col col-side">
@@ -80,9 +84,9 @@
       <div class="band-line">
         <span id="band-info" class="band-info">Band wird geladen …</span>
         <span class="band-zoom">
-          <button id="band-out" class="sstv-mini" type="button" aria-label="Band verkleinern">−</button>
+          <button id="band-out" class="sstv-mini" type="button" aria-label="Band verkleinern"><svg class="zoom-ico" viewBox="0 0 18 18" aria-hidden="true" focusable="false"><rect x="2.5" y="7" width="13" height="4" rx="1.2"/></svg></button>
           <button id="band-all" class="sstv-mini" type="button">Alles</button>
-          <button id="band-in" class="sstv-mini" type="button" aria-label="Band vergrößern">+</button>
+          <button id="band-in" class="sstv-mini" type="button" aria-label="Band vergrößern"><svg class="zoom-ico" viewBox="0 0 18 18" aria-hidden="true" focusable="false"><rect x="2.5" y="7" width="13" height="4" rx="1.2"/><rect x="7" y="2.5" width="4" height="13" rx="1.2"/></svg></button>
         </span>
       </div>
       <div class="band-line">
@@ -94,25 +98,30 @@
       </div>
     </section>
 
-    <section class="card active-card">
-      <div class="card-title">📡 Jetzt aktiv <small>(antippen = wechseln)</small></div>
+    <details class="card active-card more" id="active-card">
+      <summary class="card-title"><span class="list-head"><span class="list-ico list-ico-active" aria-hidden="true"></span><span>Jetzt aktiv</span></span></summary>
       <div class="active-box">
         <ul id="active" class="active-list"></ul>
         <div id="active-empty" class="empty">Gerade kein Betrieb</div>
       </div>
-    </section>
-
-    <!-- Buddy-Hinweis über „Zuletzt gehört“ -->
-    <div id="buddy-bar" class="buddy-bar hidden" aria-live="polite"></div>
+    </details>
 
     <details class="more lh" id="lh">
-      <summary>Zuletzt gehört</summary>
+      <summary><span class="list-head"><span class="list-ico list-ico-lh" aria-hidden="true"></span><span>Zuletzt gehört</span></span></summary>
       <div class="lh-box">
         <ul id="lastheard" class="plain"></ul>
         <div id="lh-empty" class="empty">Noch keine Einträge.</div>
       </div>
     </details>
   </div>
+
+  <details class="more buddy-card" id="buddy-card">
+    <summary><span class="list-head"><span class="list-ico list-ico-buddy" aria-hidden="true"></span><span>Buddy-Liste</span></span></summary>
+    <div class="buddy-box">
+      <ul id="buddy-items" class="plain"></ul>
+      <div id="buddy-empty" class="empty">Noch keine Buddys.</div>
+    </div>
+  </details>
 
   <section id="view-sstv" class="sstv hidden" role="tabpanel" aria-labelledby="tab-sstv">
     <div id="sstv-banner" class="sstv-banner hidden" role="status"></div>
@@ -141,6 +150,11 @@
         </div>
         <label class="sstv-check" title="Nur die SSTV-Töne, Sprache auf der SSTV-TG bleibt hörbar. Der Empfang läuft weiter.">
           <input id="sstv-mute" type="checkbox"> SSTV-Töne stumm</label>
+      </section>
+      <section class="card sstv-gallery" aria-label="Galerie">
+        <div class="card-title">Galerie</div>
+        <ul id="sstv-gallery" class="sstv-thumbs"></ul>
+        <div id="sstv-gallery-empty" class="empty">Noch keine Bilder.</div>
       </section>
       <div class="sstv-side">
         <section class="card sstv-tx" aria-label="Senden">
@@ -175,11 +189,6 @@
             <button id="sstv-cancel" class="btn hidden" type="button">Abbrechen</button>
           </div>
         </section>
-        <section class="card sstv-gallery" aria-label="Galerie">
-          <div class="card-title">Galerie</div>
-          <ul id="sstv-gallery" class="sstv-thumbs"></ul>
-          <div id="sstv-gallery-empty" class="empty">Noch keine Bilder.</div>
-        </section>
       </div>
     </div>
   </section>
@@ -192,6 +201,36 @@
   <div id="mic-error" class="mic-error hidden" role="alert">Mikrofon nicht freigegeben – Seite über https:// öffnen und Mikrofon erlauben (siehe Anleitung).</div>
   <div id="notice" class="notice hidden" role="status"></div>
 </div>
+
+<dialog id="vol-dialog" class="vol-dialog">
+  <div class="st-head">
+    <h2>Lautstärke</h2>
+    <button id="vol-close" class="st-close" type="button" aria-label="Schließen">✕</button>
+  </div>
+  <div class="vol-dialog-body">
+    <div class="vol-row">
+      <span class="vol-ico" title="Lautsprecher" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.2a4.2 4.2 0 0 1 0 7.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M18.4 5.8a7.2 7.2 0 0 1 0 12.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+      <input id="vol-rx" type="range" min="0" max="200" step="5" value="70" aria-label="Ausgabe-Lautstärke in Prozent">
+      <output id="vol-rx-out" for="vol-rx">70 %</output>
+    </div>
+    <div class="vol-row">
+      <span class="vol-ico" title="Mikrofon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v3.5M9 20.5h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+      <input id="vol-mic" type="range" min="0" max="200" step="5" value="100" aria-label="Mikrofon-Lautstärke in Prozent">
+      <output id="vol-mic-out" for="vol-mic">100 %</output>
+    </div>
+    <div class="vol-levels">
+      <div class="vol-level">
+        <span>Empfang</span>
+        <div class="mini-meter" role="meter" aria-label="Empfangspegel" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="vol-rx-meter"></div></div>
+      </div>
+      <div class="vol-level">
+        <span>Mikrofon</span>
+        <div class="mini-meter" role="meter" aria-label="Mikrofonpegel" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="vol-mic-meter"></div></div>
+      </div>
+    </div>
+    <a class="vol-settings" href="/settings#ton">Audioeinstellungen</a>
+  </div>
+</dialog>
 
 <dialog id="tg-dialog">
   <form id="tg-form" method="dialog" novalidate>
@@ -219,9 +258,17 @@
     <h2 id="sstv-dlg-title">Bild</h2>
     <button id="sstv-dlg-close" class="st-close" type="button" aria-label="Schließen">✕</button>
   </div>
-  <img id="sstv-dlg-img" class="sstv-big" alt="">
+  <div class="sstv-dlg-stage" id="sstv-dlg-stage">
+    <button id="sstv-dlg-prev" class="sstv-dlg-nav sstv-dlg-prev" type="button" aria-label="Vorheriges Bild">‹</button>
+    <div class="sstv-dlg-view" id="sstv-dlg-view">
+      <img id="sstv-dlg-img" class="sstv-big" alt="">
+    </div>
+    <button id="sstv-dlg-next" class="sstv-dlg-nav sstv-dlg-next" type="button" aria-label="Nächstes Bild">›</button>
+  </div>
+  <div id="sstv-dlg-strip" class="sstv-dlg-strip" role="list"></div>
   <div class="dlg-buttons">
     <button id="sstv-dlg-save" class="btn primary" type="button">Speichern</button>
+    <button id="sstv-dlg-delete" class="btn" type="button">Löschen</button>
   </div>
 </dialog>
 
@@ -245,6 +292,7 @@
 <script src="/static/sstv-encode.js"></script>
 <script src="/static/sstv-decode.js"></script>
 <script src="/static/sstv-image.js"></script>
+<script src="/static/audio_prefs.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/sstv-camera.js"></script>
 <script src="/static/drm/drm-tables.js"></script>

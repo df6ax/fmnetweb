@@ -3,7 +3,7 @@
 /* Einstellungsseite in Karten, für alle Skins (Aufbau: settings_layout.js) */
 
 /* Original: Farben der normalen Oberfläche, hell und dunkel */
-html[data-skin="original"] {
+html[data-skin="standard"] {
   --skin-bg: var(--bg);
   --skin-panel: var(--panel);
   --skin-btn: var(--panel);
@@ -14,7 +14,7 @@ html[data-skin="original"] {
   --skin-text: var(--text);
   --skin-muted: var(--muted);
 }
-html[data-skin="original"] body.skin-settings .btn.primary { color: #fff; }
+html[data-skin="standard"] body.skin-settings .btn.primary { color: #fff; }
 
 body.skin-settings {
   background: var(--skin-bg);
@@ -104,15 +104,15 @@ body.skin-settings .btn {
   color: var(--skin-text);
   border-color: var(--skin-line);
 }
-html:not([data-skin="original"]) body.skin-settings .btn.primary { color: var(--skin-text); }
+html:not([data-skin="standard"]) body.skin-settings .btn.primary { color: var(--skin-text); }
 body.skin-settings .btn.primary {
   background: var(--skin-active);
   border-color: var(--skin-active);
 }
 body.skin-settings .btn:hover { background: var(--skin-hover); }
 body.skin-settings .btn.primary:hover { background: var(--skin-active); }
-html:not([data-skin="original"]) body.skin-settings .status-line,
-html:not([data-skin="original"]) body.skin-settings .result {
+html:not([data-skin="standard"]) body.skin-settings .status-line,
+html:not([data-skin="standard"]) body.skin-settings .result {
   background: var(--skin-hover);
   color: var(--skin-text);
 }

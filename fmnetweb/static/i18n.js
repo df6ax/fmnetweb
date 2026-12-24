@@ -10,19 +10,45 @@
 //  2. Muster mit Platzhaltern (%s, %d, {}) → Übersetzung mit eingesetzten Werten,
 //  3. sonst werden bekannte Teilstücke ersetzt (zusammengesetzte Texte).
 // Rufzeichen, TG-Nummern und Namen aus dem Netz bleiben unverändert.
-// Die Wahl steht im Browser (localStorage "fmnw-lang"); ohne Wahl gilt die
-// Browsersprache (de* → Deutsch, sonst Englisch).
+// Die Wahl steht auf dem Linux-PC (data-lang) und gilt für jeden Browser.
+// Ohne gespeicherte Wahl gilt localStorage "fmnw-lang", sonst die Browsersprache
+// (de* → Deutsch, sonst Englisch).
 (function () {
   'use strict';
   const LS = 'fmnw-lang';
 
-  function pick() {
+  function storedLang() {
+    const v = document.documentElement.getAttribute('data-lang');
+    return v === 'de' || v === 'en' ? v : '';
+  }
+
+  function localLang() {
     try {
       const v = localStorage.getItem(LS);
       if (v === 'de' || v === 'en') return v;
     } catch (e) { /* ohne Speicher */ }
+    return '';
+  }
+
+  function pick() {
+    const saved = storedLang();
+    if (saved) return saved;
+    const local = localLang();
+    if (local) return local;
     const nav = (navigator.languages && navigator.languages[0]) || navigator.language || 'de';
     return /^de\b/i.test(nav) ? 'de' : 'en';
+  }
+
+  function saveLang(l) {
+    return fetch('/api/lang', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lang: l }),
+    }).then((r) => r.json().then((d) => ({ r: r, d: d }))).then((res) => {
+      if (!res.r.ok || !res.d || !res.d.ok) throw new Error('lang');
+      return res.d;
+    });
   }
 
   const LANG = pick();
@@ -39,12 +65,26 @@
     'Verbindung zum Funknetz ausschalten': 'Disconnect from the network',
     'Verbindung zum Funknetz einschalten': 'Connect to the network',
     'Einstellungen': 'Settings',
+    'Systemüberwachung': 'System monitor',
+    'CPU-Belastung': 'CPU load',
+    'CPU-Belastung als Verlauf': 'CPU load over time',
+    'CPU-Temperatur': 'CPU temperature',
+    'nicht verfügbar': 'unavailable',
+    'RAM-Auslastung': 'RAM usage',
+    'Arbeitsspeicher wird gelesen …': 'Reading memory …',
+    'Festplatten-Füllstand': 'Disk usage',
+    'Festplatte wird gelesen …': 'Reading disk …',
+    'Systemwerte gerade nicht verfügbar.': 'System values are unavailable right now.',
+    'Tablet-Ansicht': 'Tablet view',
+    'Normale Ansicht': 'Normal view',
     'Einstellungen – Update verfügbar': 'Settings – update available',
     'Ansicht': 'View',
     '📻 Funk': '📻 Radio',
     '📷 SSTV': '📷 SSTV',
     'Deutsch': 'Deutsch',
     'Sprache': 'Language',
+    'Die Sprache gilt für alle Browser dieser Station.': 'The language applies to every browser of this station.',
+    'Die Sprache konnte nicht gespeichert werden.': 'The language could not be saved.',
     'Schließen': 'Close',
     'Abbrechen': 'Cancel',
     'Speichern': 'Save',
@@ -68,14 +108,20 @@
     'Station': 'Station',
     'Gegenstation sendet mit': 'Other station transmits with',
     'Zuletzt auf dieser TG gehört': 'Last heard on this TG',
-    'ZULETZT AUF DIESER TG': 'LAST ON THIS TG',
-    'ZULETZT AUF TG': 'LAST ON TG',
-    'ZULETZT GEHÖRT': 'LAST HEARD',
+    'Zuletzt auf dieser TG': 'Last on this TG',
+    'Zuletzt auf TG': 'Last on TG',
     'Zuletzt gehört': 'Last heard',
+    'Buddy-Liste': 'Buddy list',
     'Noch nichts gehört.': 'Nothing heard yet.',
     'Noch keine Einträge.': 'No entries yet.',
+    'Noch keine Buddys.': 'No buddies yet.',
     'in die Buddy-Liste übernehmen': 'add to buddy list',
     'aus der Buddy-Liste entfernen': 'remove from buddy list',
+    'sofort folgen, wenn er spricht': 'follow immediately when talking',
+    'nur melden, nicht selbst wechseln': 'notify only, do not switch',
+    'Sofort': 'Auto',
+    'Bei Aktivität selbst auf diese TG wechseln': 'Switch to this TG when it becomes active',
+    '%s aus der Buddy-Liste entfernen': 'remove %s from buddy list',
     'Hinweis ausblenden': 'Hide notice',
     'Vorherige Favoriten-TG': 'Previous favourite TG',
     'Nächste Favoriten-TG': 'Next favourite TG',
@@ -93,7 +139,7 @@
     'Name konnte nicht gespeichert werden.': 'Could not save name.',
     'Oberfläche': 'Appearance',
     'Skin': 'Skin',
-    'Original ist die Oberfläche des Installers. Die anderen Skins nutzen das eigene Layout.': 'Original is the installer interface. The other skins use the custom layout.',
+    'Standard ist die ursprüngliche Oberfläche. Die anderen Skins haben ein eigenes Layout.': 'Standard is the original interface. The other skins have their own layout.',
     'Skin wird umgeschaltet …': 'Switching skin …',
     'Skin konnte nicht umgeschaltet werden.': 'Could not switch skin.',
     'Skins konnten nicht geladen werden.': 'Could not load skins.',
@@ -146,10 +192,10 @@
     'auf TG': 'on TG',
     'Echotest: TG': 'Echo test: TG',
     '– kurz sprechen, danach hörst du dich selbst.': '– speak briefly, then you will hear yourself.',
-    '📡 Jetzt aktiv': '📡 Active now',
+    'Jetzt aktiv': 'Active now',
     'Gerade kein Betrieb': 'No activity right now',
     'Gerade kein Betrieb ·': 'No activity right now ·',
-    '(antippen = wechseln)': '(tap = switch)',
+    'Antippen = wechseln': 'Tap = switch',
     'Monitor': 'Monitor',
     'Monitor:': 'Monitor:',
     'Monitor: –': 'Monitor: –',
@@ -179,8 +225,30 @@
 
     // Ton
     'Ton': 'Audio',
+    'Sende-Bitrate': 'Transmit bitrate',
+    'Die Bitrate gilt nur für das eigene Senden, auch für den Echotest. Die Abtastrate bleibt 16 kHz. Andere Stationen hörst du in der Bitrate, mit der sie senden.': 'The bitrate applies only to your own transmission, including the echo test. The sample rate stays 16 kHz. Other stations are heard at the bitrate they transmit.',
     'Lautstärke': 'Volume',
-    'Die Tonwahl gilt im Browser und wirkt auf der Funkseite.': 'The audio choice is stored in this browser and applies on the radio page.',
+    'Audioeinstellungen': 'Audio settings',
+    'Empfangspegel': 'Receive level',
+    'Mikrofonpegel': 'Microphone level',
+    'Ausgabe-Lautstärke': 'Output volume',
+    'Mikrofon-Lautstärke': 'Microphone volume',
+    'Ausgabe-Lautstärke in Prozent': 'Output volume in percent',
+    'Mikrofon-Lautstärke in Prozent': 'Microphone volume in percent',
+    'Echounterdrückung': 'Echo cancellation',
+    'Rauschunterdrückung': 'Noise suppression',
+    'Automatische Aussteuerung': 'Automatic gain control',
+    'Falls der Ton zu schmal wirkt, können die Audiobearbeitungen deaktiviert werden.': 'If the audio sounds too thin, the audio processing can be switched off.',
+    'Hochpass (Hz)': 'High-pass (Hz)',
+    'Tiefpass (Hz)': 'Low-pass (Hz)',
+    'Hochpass in Hertz': 'High-pass in hertz',
+    'Tiefpass in Hertz': 'Low-pass in hertz',
+    'Schneidet tiefe Anteile unter dieser Frequenz. Vorgabe 80 Hz, damit die Stimme ihre Tiefen behält und Rumpeln wegbleibt.': 'Cuts low parts below this frequency. Default 80 Hz, so the voice keeps its bass and rumble stays out.',
+    'Schneidet hohe Anteile über dieser Frequenz. Vorgabe 7000 Hz. Die Abtastrate bleibt 16 kHz.': 'Cuts high parts above this frequency. Default 7000 Hz. The sample rate stays 16 kHz.',
+    'Für alle Browser dieser Station': 'For every browser of this station',
+    'Gilt für die drei Bearbeitungen und die beiden Filter. Lautstärke, Mikrofon und Lautsprecher bleiben bei diesem Browser.': 'Applies to the three processes and the two filters. Volume, microphone and speaker stay with this browser.',
+    'Die Stationswerte konnten nicht gelesen werden.': 'The station settings could not be read.',
+    'Die Audioeinstellung konnte nicht gespeichert werden.': 'The audio setting could not be saved.',
     '🔊 Ton (Lautstärke, Mikrofon, Lautsprecher)': '🔊 Audio (volume, microphone, speaker)',
     'Lautstärke in Prozent': 'Volume in percent',
     'Mikrofon': 'Microphone',
@@ -215,6 +283,10 @@
     'Senden': 'Transmit',
     'Galerie': 'Gallery',
     'Noch keine Bilder.': 'No pictures yet.',
+    'Löschen': 'Delete',
+    'Bild löschen?': 'Delete picture?',
+    'Vorheriges Bild': 'Previous picture',
+    'Nächstes Bild': 'Next picture',
     'Warte auf Bild …': 'Waiting for picture …',
     'SSTV-TG': 'SSTV TG',
     'SSTV-Töne stumm': 'Mute SSTV tones',
@@ -306,6 +378,16 @@
     // Einstellungen – Seite
     'FMNetWeb – Einstellungen': 'FMNetWeb – Settings',
     '◀ Zurück zum Funkgerät': '◀ Back to the radio',
+    '◀ Zurück': '◀ Back',
+    'Zurück zum Funkgerät': 'Back to the radio',
+    'Herunterfahren': 'Shut down',
+    'Linux-PC': 'Linux PC',
+    'Herunterfahren oder neu starten?': 'Shut down or restart?',
+    'Neustarten': 'Restart',
+    'Linux-PC wird heruntergefahren …': 'Linux PC is shutting down …',
+    'Linux-PC startet neu …': 'Linux PC is restarting …',
+    'Linux-PC wird heruntergefahren.': 'Linux PC is shutting down.',
+    'Linux-PC startet neu.': 'Linux PC is restarting.',
     'Reflektor': 'Reflector',
     'Server 1': 'Server 1',
     'Server 2': 'Server 2',
@@ -322,12 +404,19 @@
     'Favoriten-TGs (Blättern)': 'Favourite TGs (stepping)',
     'Reihenfolge für die Tasten ◀ TG und TG ▶.': 'Order for the ◀ TG and TG ▶ buttons.',
     'Buddys (Rufzeichen)': 'Buddies (callsigns)',
-    'Mit Komma trennen. Spricht ein Buddy auf einer anderen TG, erscheint über „Zuletzt gehört“ ein Hinweis zum Wechseln. Ohne Zusatz (DL1ABC) gilt jede Station dieses Rufzeichens, also auch DL1ABC-APP oder DL1ABC-L. Auf der Hauptseite lassen sich Stationen mit ☆ in der Liste unter dem Display übernehmen.': 'Separate with commas. If a buddy talks on another TG, a notice to switch appears above “Last heard”. Without a suffix (DL1ABC) every station of this callsign counts, i.e. DL1ABC-APP or DL1ABC-L too. On the main page you can add stations with ☆ in the list below the display.',
+    'Mit Komma trennen. Spricht ein Buddy auf einer anderen TG, erscheint unter SENDEN im Steuerungsabschnitt ein Hinweis zum Wechseln. Ohne Zusatz (DL1ABC) gilt jede Station dieses Rufzeichens, also auch DL1ABC-APP oder DL1ABC-L. Auf der Hauptseite lassen sich Stationen mit ☆ in der Liste unter dem Display übernehmen.': 'Separate with commas. If a buddy talks on another TG, a notice to switch appears below SEND in the control section. Without a suffix (DL1ABC) every station of this callsign counts, i.e. DL1ABC-APP or DL1ABC-L too. On the main page you can add stations with ☆ in the list below the display.',
     'Betrieb': 'Operation',
     'Suchlauf-Haltezeit (s)': 'Scan hold time (s)',
     'Max. Sendezeit (s)': 'Max. transmit time (s)',
     'Empfangspuffer (ms)': 'Receive buffer (ms)',
     'Mehr Puffer = weniger Aussetzer, aber mehr Verzögerung.': 'More buffer = fewer dropouts, but more delay.',
+    'Automatischer SSTV-Empfang bei offener Seite': 'Automatic SSTV reception while the page is open',
+    'Gilt, solange die Funkseite in einem Browser offen ist. Nach der Wartezeit ohne eigene Sendung wechselt FMNetWeb selbst auf eine SSTV-TG, holt das Bild und kehrt danach zurück. Ausgeschaltet bleibt die Station auf der gewählten TG; der SSTV-Reiter und der Hinweis zum Umschalten bleiben.': 'Applies while the radio page is open in a browser. After the wait time without your own transmission, FMNetWeb switches to an SSTV TG, receives the picture and then returns. When off, the station stays on the selected TG; the SSTV tab and the switch notice remain.',
+    'Automatischer SSTV-Empfang bei geschlossener Seite': 'Automatic SSTV reception while the page is closed',
+    'Gilt, wenn kein Browser verbunden ist und nur der Linux-PC läuft. Dann holt der Linux-PC das Bild und legt es in die Galerie. Ausgeschaltet bleibt die Station auf der gewählten TG.': 'Applies when no browser is connected and only the Linux PC is running. The Linux PC then receives the picture and stores it in the gallery. When off, the station stays on the selected TG.',
+    'Wartezeit nach eigener Sendung (s)': 'Wait after own transmission (s)',
+    'Vorgabe 120, also 2 Minuten. So lange bleibt FMNetWeb nach der eigenen letzten Sendung auf der gewählten TG. Danach dürfen automatischer SSTV-Empfang sowie Buddy- und Favoritenwechsel umschalten. 0 schaltet sofort um.': 'Default 120, that is 2 minutes. For this long after your last transmission FMNetWeb stays on the selected TG. After that, automatic SSTV reception and buddy or favourite switching may change TG. 0 switches immediately.',
+    'Wartezeit': 'Wait time',
     'Station (Anzeige im Dashboard)': 'Station (shown on the dashboard)',
     'Breitengrad': 'Latitude',
     'Längengrad': 'Longitude',
@@ -351,6 +440,16 @@
     'APRS-Positionsmeldung ist aus.': 'APRS position reports are off.',
     'Weboberfläche': 'Web interface',
     'Web-Port (HTTPS)': 'Web port (HTTPS)',
+    'Audio-API': 'Audio API',
+    'TCP-Schnittstelle für andere Software einschalten': 'Enable the TCP interface for other software',
+    'Andere Programme im Netz können dann die TG abfragen und setzen und Ton empfangen oder senden. Beschreibung: docs/AUDIO-API.md.': 'Other programs on the network can then read and set the TG and receive or transmit audio. See docs/AUDIO-API.md.',
+    'API-Port (TCP)': 'API port (TCP)',
+    'Vorgabe 4242. Die Änderung gilt ohne Neustart der Weboberfläche.': 'Default 4242. The change applies without restarting the web interface.',
+    'API mit dem Web-Passwort schützen': 'Protect the API with the web password',
+    'Wirkt nur, wenn ein Web-Passwort gesetzt ist. Dann muss die TCP-Verbindung dasselbe Passwort schicken.': 'Only applies when a web password is set. The TCP connection must then send the same password.',
+    'API-Port': 'API port',
+    'API-Port und Web-Port müssen verschieden sein.': 'API port and web port must be different.',
+    'API-Port und Zertifikats-Port müssen verschieden sein.': 'API port and certificate port must be different.',
     'Nach einer Änderung startet der Dienst neu und die Seite lädt unter dem neuen Port.': 'After a change the service restarts and the page reloads on the new port.',
     'Web-Passwort (optional)': 'Web password (optional)',
     'Leer lassen = unverändert. Ohne Passwort ist die Seite im Netz für alle offen.': 'Leave empty = unchanged. Without a password the page is open to everyone on the network.',
@@ -359,6 +458,50 @@
     'Passwort-Schutz ist aktiv. Leer lassen = unverändert.': 'Password protection is active. Leave empty = unchanged.',
     'kein Passwort – Seite offen': 'no password – page open',
     'Experten': 'Experts',
+    'Netzwerk': 'Network',
+    'IP, Gateway und DNS gelten für den Linux-PC. Eine Änderung kann die Verbindung zu dieser Seite trennen.': 'IP, gateway and DNS apply to the Linux PC. A change can disconnect this page.',
+    'Schnittstelle': 'Interface',
+    'Adressvergabe': 'Address assignment',
+    'Feste Adresse': 'Static address',
+    'IP-Adresse': 'IP address',
+    'Präfix': 'Prefix',
+    'Gateway': 'Gateway',
+    'DNS 1': 'DNS 1',
+    'DNS 2': 'DNS 2',
+    'Netzwerk übernehmen': 'Apply network',
+    'WLAN': 'Wi-Fi',
+    'Gefundene Netze. Zum Verbinden ein Netz wählen und das Passwort eingeben.': 'Networks found. Choose a network and enter the password to connect.',
+    'WLAN suchen': 'Scan for Wi-Fi',
+    'WLAN-Name': 'Wi-Fi name',
+    'WLAN-Passwort': 'Wi-Fi password',
+    'WLAN verbinden': 'Connect Wi-Fi',
+    'NetworkManager wurde nicht gefunden.': 'NetworkManager was not found.',
+    'Netzwerk gerade nicht lesbar.': 'Network is unavailable right now.',
+    'Netzwerk wird übernommen …': 'Applying network …',
+    'Netzwerk übernommen.': 'Network applied.',
+    'WLAN wird gesucht …': 'Scanning for Wi-Fi …',
+    'Kein WLAN gefunden.': 'No Wi-Fi network found.',
+    'WLAN wird verbunden …': 'Connecting Wi-Fi …',
+    'WLAN verbunden.': 'Wi-Fi connected.',
+    'WLAN verbunden mit ': 'Wi-Fi connected to ',
+    'WLAN nicht verbunden': 'Wi-Fi not connected',
+    'Internet über WLAN': 'Internet via Wi-Fi',
+    'Internet über LAN': 'Internet via LAN',
+    '  verbunden': '  connected',
+    'Netzwerk übernommen. Bei neuer Adresse die Seite unter der neuen IP öffnen.': 'Network applied. If the address changed, open the page at the new IP.',
+    'SSTV-Galerie': 'SSTV gallery',
+    'Löscht Bilder auf dem Linux-PC, die vor dem gewählten Datum empfangen oder gesendet wurden. Bilder von diesem Tag bleiben.': 'Deletes pictures on the Linux PC that were received or sent before the chosen date. Pictures from that day stay.',
+    'Älter als': 'Older than',
+    'Ältere Bilder löschen': 'Delete older pictures',
+    'Bitte ein Datum wählen.': 'Please choose a date.',
+    'Bilder werden geprüft …': 'Checking pictures …',
+    'Keine Bilder vor diesem Datum.': 'No pictures before this date.',
+    'Bilder werden gelöscht …': 'Deleting pictures …',
+    '1 Bild gelöscht.': '1 picture deleted.',
+    'Löschen fehlgeschlagen.': 'Delete failed.',
+    '1 Bild vor dem %s löschen?': 'Delete 1 picture from before %s?',
+    '%d Bilder vor dem %s löschen?': 'Delete %d pictures from before %s?',
+    '%d Bilder gelöscht.': '%d pictures deleted.',
     'Zertifikats-Port (HTTP)': 'Certificate port (HTTP)',
     'APRS-Server (host:port)': 'APRS server (host:port)',
     'MQTT-Server (host:port)': 'MQTT server (host:port)',
@@ -386,7 +529,7 @@
     'Amateurfunk-Hinweis:': 'Amateur radio note:',
     'Senden über das FM-Funknetz ist nur mit gültiger Amateurfunk-Zulassung und eigenem Zugang erlaubt.': 'Transmitting via the FM-Funknetz is only permitted with a valid amateur radio licence and your own access.',
     'FMNetWeb ist freie Software. Sie darf frei kopiert, weitergegeben und verändert werden – nach den Bedingungen der GNU General Public License Version 2 oder (nach Wahl) einer späteren Version. Wer eine veränderte Fassung weitergibt, muss sie ebenfalls unter dieser Lizenz und mit Quelltext weitergeben. Die Software wird ohne jede Gewährleistung bereitgestellt.': 'FMNetWeb is free software. It may be freely copied, distributed and modified under the terms of the GNU General Public License version 2 or (at your option) any later version. Anyone distributing a modified version must also do so under this licence and with source code. The software is provided without any warranty.',
-    'Copyright (C) 2026 Frank, DF6AX (https://df6ax.de). Die Verbindung zum FM-Funknetz hält das unveränderte SvxLink (GPL).': 'Copyright (C) 2026 Frank, DF6AX (https://df6ax.de). The connection to the FM-Funknetz is maintained by the unmodified SvxLink (GPL).',
+    'Copyright (C) 2026 Frank, DF6AX (https://df6ax.de). Die Verbindung zum FM-Funknetz hält SvxLink (GPL).': 'Copyright (C) 2026 Frank, DF6AX (https://df6ax.de). The connection to the FM-Funknetz is maintained by SvxLink (GPL).',
     'z. B. DL1ABC-W': 'e.g. DL1ABC-W',
     'z. B. DL1ABC-10': 'e.g. DL1ABC-10',
     'z. B. JO41ca': 'e.g. JO41ca',
@@ -462,6 +605,8 @@
     'Tonverbindung zu SvxLink nicht möglich (UDP %d): %s': 'Audio connection to SvxLink not possible (UDP %d): %s',
     'Verbindung ist ausgeschaltet': 'Connection is switched off',
     'Achtung: Auf TG %s spricht gerade %s': 'Attention: %s is talking on TG %s',
+    '%s spricht auf TG %d – gewechselt': '%s is talking on TG %d – switched',
+    'Auf TG %d spricht %s – gewechselt': '%s is talking on TG %d – switched',
     'Sendung beendet: %s': 'Transmission ended: %s',
     '📷 %s von %s kommt an – antippen zum Ansehen': '📷 %s from %s arriving – tap to view',
     'Kodiere EasyPal (%s) …': 'Encoding EasyPal (%s) …',
@@ -570,6 +715,7 @@
   const SWAP = {
     'Achtung: Auf TG %s spricht gerade %s': [2, 1],
     'Senden nicht möglich: auf TG %d spricht gerade %s': [2, 1],
+    'Auf TG %d spricht %s – gewechselt': [2, 1],
   };
   // Teilstücke für zusammengesetzte Texte: nur längere, eindeutige Stücke
   const frags = [...EXACT.keys()].filter((k) => k.length >= 5 && /[A-Za-zÄÖÜäöüß]/.test(k))
@@ -671,36 +817,105 @@
     }
   }
 
-  // --- Flaggen -------------------------------------------------------------
-  const FLAG_DE = '<svg viewBox="0 0 5 3" preserveAspectRatio="none" aria-hidden="true"><path fill="#000" d="M0 0h5v1H0z"/><path fill="#d00" d="M0 1h5v1H0z"/><path fill="#ffce00" d="M0 2h5v1H0z"/></svg>';
-  const FLAG_EN = '<svg viewBox="0 0 60 30" preserveAspectRatio="none" aria-hidden="true"><clipPath id="fmnw-gb"><path d="M0 0v30h60V0z"/></clipPath><g clip-path="url(#fmnw-gb)"><path d="M0 0v30h60V0z" fill="#012169"/><path d="M0 0l60 30m0-30L0 30" stroke="#fff" stroke-width="6"/><path d="M0 0l60 30m0-30L0 30" stroke="#C8102E" stroke-width="4"/><path d="M30 0v30M0 15h60" stroke="#fff" stroke-width="10"/><path d="M30 0v30M0 15h60" stroke="#C8102E" stroke-width="6"/></g></svg>';
+  // --- Sprache in den Einstellungen ---------------------------------------
+  const LANGS = [['de', 'German'], ['en', 'English']];
 
-  function setLang(l) {
-    try { localStorage.setItem(LS, l); } catch (e) { /* egal */ }
-    location.reload();
+  function flagSvg(lang, uid) {
+    if (lang === 'de') {
+      return '<svg viewBox="0 0 5 3" preserveAspectRatio="none" aria-hidden="true"><path fill="#000" d="M0 0h5v1H0z"/><path fill="#d00" d="M0 1h5v1H0z"/><path fill="#ffce00" d="M0 2h5v1H0z"/></svg>';
+    }
+    const id = 'fmnw-gb-' + uid;
+    return '<svg viewBox="0 0 60 30" preserveAspectRatio="none" aria-hidden="true"><clipPath id="' + id + '"><path d="M0 0v30h60V0z"/></clipPath><g clip-path="url(#' + id + ')"><path d="M0 0v30h60V0z" fill="#012169"/><path d="M0 0l60 30m0-30L0 30" stroke="#fff" stroke-width="6"/><path d="M0 0l60 30m0-30L0 30" stroke="#C8102E" stroke-width="4"/><path d="M30 0v30M0 15h60" stroke="#fff" stroke-width="10"/><path d="M30 0v30M0 15h60" stroke="#C8102E" stroke-width="6"/></g></svg>';
   }
 
-  function flags() {
-    document.querySelectorAll('.lang-switch').forEach((box) => {
-      box.setAttribute('translate', 'no');
-      box.innerHTML = '';
-      [['de', 'Deutsch', FLAG_DE], ['en', 'English', FLAG_EN]].forEach(([l, name, svg]) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'lang-flag' + (l === LANG ? ' active' : '');
-        b.title = name;
-        b.setAttribute('aria-label', name);
-        b.setAttribute('aria-pressed', l === LANG ? 'true' : 'false');
-        b.lang = l;
-        b.innerHTML = svg;
-        b.addEventListener('click', () => { if (l !== LANG) setLang(l); });
-        box.appendChild(b);
-      });
+  function langName(lang) {
+    return lang === 'en' ? 'English' : 'German';
+  }
+
+  function setLang(l) {
+    const help = document.getElementById('lang_help');
+    saveLang(l).then(() => {
+      try { localStorage.setItem(LS, l); } catch (e) { /* egal */ }
+      location.reload();
+    }).catch(() => {
+      if (help) {
+        help.textContent = LANG === 'en'
+          ? 'The language could not be saved.'
+          : 'Die Sprache konnte nicht gespeichert werden.';
+      }
     });
   }
 
+  function rememberLang() {
+    if (storedLang()) return;
+    const local = localLang();
+    if (!local) return;
+    saveLang(local).catch(() => {});
+  }
+
+  function langPick() {
+    const box = document.getElementById('lang-pick');
+    if (!box) return;
+    box.setAttribute('translate', 'no');
+    box.innerHTML = '';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'lang_btn';
+    btn.className = 'lang-pick-btn';
+    btn.setAttribute('aria-haspopup', 'listbox');
+    btn.setAttribute('aria-expanded', 'false');
+    btn.setAttribute('aria-label', langName(LANG));
+    const flag = document.createElement('span');
+    flag.className = 'lang-pick-flag';
+    flag.innerHTML = flagSvg(LANG, 'btn');
+    const name = document.createElement('span');
+    name.className = 'lang-pick-name';
+    name.textContent = langName(LANG);
+    btn.append(flag, name);
+    const menu = document.createElement('div');
+    menu.className = 'lang-pick-menu';
+    menu.setAttribute('role', 'listbox');
+    menu.hidden = true;
+    LANGS.forEach(([l, label], i) => {
+      const opt = document.createElement('button');
+      opt.type = 'button';
+      opt.className = 'lang-pick-opt';
+      opt.setAttribute('role', 'option');
+      opt.setAttribute('aria-selected', l === LANG ? 'true' : 'false');
+      opt.lang = l;
+      const optFlag = document.createElement('span');
+      optFlag.className = 'lang-pick-flag';
+      optFlag.innerHTML = flagSvg(l, 'opt' + i);
+      const optName = document.createElement('span');
+      optName.textContent = label;
+      opt.append(optFlag, optName);
+      opt.addEventListener('click', () => { if (l !== LANG) setLang(l); else close(); });
+      menu.appendChild(opt);
+    });
+    function close() {
+      menu.hidden = true;
+      btn.setAttribute('aria-expanded', 'false');
+    }
+    function open() {
+      menu.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+    }
+    btn.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      if (menu.hidden) open(); else close();
+    });
+    document.addEventListener('click', (ev) => {
+      if (!box.contains(ev.target)) close();
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') close();
+    });
+    box.append(btn, menu);
+  }
+
   function start() {
-    flags();
+    rememberLang();
+    langPick();
     if (LANG === 'de') return;
     document.title = tr(document.title);
     walk(document.body);

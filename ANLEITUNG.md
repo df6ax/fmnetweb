@@ -6,7 +6,7 @@ Copyright (C) 2026 Frank, DF6AX (https://df6ax.de) · Lizenz: GPL-2.0-or-later
 
 ## 1. Was ist FMNetWeb?
 
-FMNetWeb ist ein kleiner Dienst für den Raspberry Pi, einen Linux-PC oder ein NAS, der über das originale SvxLink am FM-Funknetz angemeldet ist. Über eine Weboberfläche im Browser kannst du dann am Handy oder PC mithören, die Sprechgruppe (TG) wählen und selbst senden. Es ist keine App und kein Hotspot nötig: Mikrofon und Lautsprecher deines Geräts werden direkt im Browser benutzt.
+FMNetWeb ist ein kleiner Dienst für einen Linux-PC (auch Raspberry Pi) oder ein NAS, der über das originale SvxLink am FM-Funknetz angemeldet ist. Über eine Weboberfläche im Browser kannst du dann am Handy oder PC mithören, die Sprechgruppe (TG) wählen und selbst senden. Es ist keine App und kein Hotspot nötig: Mikrofon und Lautsprecher deines Geräts werden direkt im Browser benutzt.
 
 Die Weboberfläche läuft in deinem eigenen Netz (WLAN/LAN).
 
@@ -15,11 +15,11 @@ Die Weboberfläche läuft in deinem eigenen Netz (WLAN/LAN).
 ![Zwei Geräte an derselben Station: links sendet das Handy, rechts zeigt der PC zur selben Zeit „SENDET · anderes Gerät“](docs/img/fmnetweb-mehrere-geraete.png)  
 *Zwei Geräte, eine Station: Das Handy sendet, der PC zeigt es im selben Moment an (Beispieldaten).*
 
-**So arbeitet FMNetWeb:** Die Verbindung zum FM-Funknetz hält das unveränderte SvxLink (Version 24.02). FMNetWeb startet es selbst und ist die Bedienoberfläche dazu. Im Netz erscheint deine Station deshalb ehrlich als „SvxLink“; FMNetWeb nennt sich in den Stationsinfos nur zusätzlich als Oberfläche. Gesendet wird ausschließlich, solange du SENDEN gedrückt hältst (kein VOX). „Jetzt aktiv“, „Zuletzt gehört“ und das Auge kommen vom offiziellen MQTT des FM-Funknetzes.
+**So arbeitet FMNetWeb:** Die Verbindung zum FM-Funknetz hält SvxLink (Version 24.02). Für den Ton vom Browser sind die festen Filter bei 300 Hz und um 5 kHz entfernt; Hochpass und Tiefpass stellt der Browser ein. FMNetWeb startet es selbst und ist die Bedienoberfläche dazu. Im Netz erscheint deine Station deshalb ehrlich als „SvxLink“; FMNetWeb nennt sich in den Stationsinfos nur zusätzlich als Oberfläche. Gesendet wird ausschließlich, solange du SENDEN gedrückt hältst (kein VOX). „Jetzt aktiv“, „Zuletzt gehört“ und das Auge kommen vom offiziellen MQTT des FM-Funknetzes.
 
 ## 2. Voraussetzungen
 
-- Raspberry Pi 3, 4 oder 5, ein Linux-PC oder ein NAS mit Debian oder Ubuntu (mit Internetzugang und systemd). Auf der SD-Karte oder Festplatte sollten etwa 2 GB frei sein (SvxLink wird bei der Installation gebaut).
+- Ein Linux-PC mit Debian oder Ubuntu, auch Raspberry Pi 3, 4 oder 5, oder ein NAS (mit Internetzugang und systemd). Auf der SD-Karte oder Festplatte sollten etwa 2 GB frei sein (SvxLink wird bei der Installation gebaut).
 - **NAS:** Direkt geht es nur auf einem NAS mit Debian als Unterbau, zum Beispiel OpenMediaVault. Auf Geräten mit eigenem Herstellersystem, etwa von Synology oder QNAP, richtest du eine virtuelle Maschine mit Debian ein, sofern das Modell das unterstützt. Ist Port 443 schon durch die NAS-Oberfläche belegt, siehe „Port belegt“ in Kapitel 8.
 - Zugang zum FM-Funknetz: Das Reflektor-Passwort (AUTH_KEY) bekommst du über ein Ticket unter ticket.fm-funknetz.de.
 - Ein eigenes Rufzeichen mit Zusatz, zum Beispiel DL1ABC-App. Dieses Rufzeichen darf nicht gleichzeitig von einem Hotspot oder einem anderen Gerät benutzt werden, sonst wird die Anmeldung abgelehnt.
@@ -31,11 +31,13 @@ Die Weboberfläche läuft in deinem eigenen Netz (WLAN/LAN).
 1. Den Raspberry Pi Imager vom Hersteller herunterladen und starten.
 2. Als Betriebssystem "Raspberry Pi OS Lite (64 Bit)" wählen, als Speicher die SD-Karte.
 3. In den Einstellungen (Zahnrad) Rechnername, Benutzer und Passwort, dein WLAN und "SSH aktivieren" einstellen.
-4. SD-Karte beschreiben, in den Pi stecken und starten. Nach etwa zwei Minuten per SSH anmelden, zum Beispiel `ssh pi@raspberrypi.local`.
+4. SD-Karte beschreiben, in den Raspberry Pi stecken und starten. Nach etwa zwei Minuten per SSH anmelden, zum Beispiel `ssh pi@raspberrypi.local`.
+
+Auf einem normalen Linux-PC mit Debian oder Ubuntu per SSH anmelden und mit Abschnitt 4 weitermachen.
 
 ## 4. Installation
 
-Auf dem Pi (per SSH) zwei Befehle ausführen:
+Auf dem Linux-PC (per SSH) zwei Befehle ausführen:
 
 ```
 wget https://df6ax.de/fmnetweb/install.sh
@@ -49,22 +51,22 @@ Der Installer fragt nur zwei Dinge:
 
 **Rufzeichen genau so eingeben, wie es beim FM-Funknetz registriert ist – inklusive Zusatz und Groß-/Kleinschreibung (z. B. DF6AX-iOS ist nicht dasselbe wie DF6AX-IOS).**
 
-Danach installiert er alle nötigen Pakete, baut SvxLink 24.02 aus dem Originalcode (github.com/sm0svx/svxlink), richtet den Dienst ein und startet ihn. SvxLink wird gebaut, weil die Paketquellen von Raspberry Pi OS nur eine zu alte Version ohne Talkgroups enthalten. Die erste Installation dauert deshalb auf einem Raspberry Pi etwa 20 bis 40 Minuten; das Protokoll des Baus steht in `/var/log/fmnetweb-svxlink-build.log`. Am Ende zeigt er die Adresse an, unter der du die Oberfläche öffnest. Ein Web-Passwort wird nicht abgefragt: Die Oberfläche öffnet ohne Anmeldung. Ohne Web-Passwort kann jeder in deinem Heimnetz, der die Seite öffnen kann, unter deinem Rufzeichen senden und die Einstellungen ändern. Nutzen auch andere Personen dein Netz (z. B. ein nicht getrenntes Gäste-WLAN), setze in den Einstellungen ein Passwort.
+Danach installiert er alle nötigen Pakete, baut SvxLink 24.02 aus dem Quellcode (github.com/sm0svx/svxlink) und entfernt dabei die festen Sprachfilter, richtet den Dienst ein und startet ihn. SvxLink wird gebaut, weil die Paketquellen oft nur eine zu alte Version ohne Talkgroups enthalten. Die erste Installation dauert deshalb auf einem Linux-PC oder einem Raspberry Pi 3, 4 oder 5 etwa 20 bis 40 Minuten. Auf einem kleinen Pi mit wenig Arbeitsspeicher kann der Bau mehrere Stunden dauern. Das Protokoll steht in `/var/log/fmnetweb-svxlink-build.log`. Am Ende zeigt er die Adresse an, unter der du die Oberfläche öffnest. Ein Web-Passwort wird nicht abgefragt: Die Oberfläche öffnet ohne Anmeldung. Ohne Web-Passwort kann jeder in deinem Heimnetz, der die Seite öffnen kann, unter deinem Rufzeichen senden und die Einstellungen ändern. Nutzen auch andere Personen dein Netz (z. B. ein nicht getrenntes Gäste-WLAN), setze in den Einstellungen ein Passwort.
 
 ## 5. Erster Aufruf
 
-Öffne die vom Installer genannte Adresse, zum Beispiel `https://raspberrypi.local` oder `https://192.168.1.50`. Wenn der Dienst nicht auf dem Standard-Port 443 läuft, steht der Port dabei (zum Beispiel `https://raspberrypi.local:8443`).
+Öffne die vom Installer genannte Adresse, zum Beispiel `https://linux-pc.local` oder `https://192.168.1.50`. Wenn der Dienst nicht auf dem Standard-Port 443 läuft, steht der Port dabei (zum Beispiel `https://linux-pc.local:8443`).
 
-Die Verbindung ist verschlüsselt, das Zertifikat hat sich der Pi aber selbst ausgestellt. Das ist nötig, weil Browser das Mikrofon nur bei verschlüsselten Seiten freigeben. Beim ersten Aufruf kommt deshalb eine Zertifikatswarnung.
+Die Verbindung ist verschlüsselt, das Zertifikat hat sich der Linux-PC aber selbst ausgestellt. Das ist nötig, weil Browser das Mikrofon nur bei verschlüsselten Seiten freigeben. Beim ersten Aufruf kommt deshalb eine Zertifikatswarnung.
 
 **Chrome, Edge, Firefox, Android:** Warnung bestätigen ("Erweitert" und dann "Weiter zu ..." bzw. "Risiko akzeptieren und fortfahren"). Das ist nur einmal nötig.
 
 **iPhone und iPad:** Das Zertifikat muss als Profil geladen, installiert und freigegeben werden.
 
-1. In Safari die Adresse öffnen, die der Installer am Ende nennt (`http://<IP-des-Pi>:80/ca.mobileconfig`; bei belegtem Port 80 steht dort ein anderer Port) und "Zulassen" wählen.
+1. In Safari die Adresse öffnen, die der Installer am Ende nennt (`http://<IP-des-Linux-PCs>:80/ca.mobileconfig`; bei belegtem Port 80 steht dort ein anderer Port) und "Zulassen" wählen.
 2. Einstellungen, Allgemein, VPN und Geräteverwaltung: das geladene Profil auswählen und installieren.
 3. Einstellungen, Allgemein, Info, Zertifikatsvertrauenseinstellungen: das FMNetWeb-Zertifikat aktivieren.
-4. Die https-Adresse des Pi in Safari öffnen.
+4. Die https-Adresse des Linux-PCs in Safari öffnen.
 
 **Ton im Browser:** Der Ton startet beim Laden der Seite oder bei der ersten Berührung bzw. Taste. Bis dahin zeigt die Kopfzeile 🔇. Tipp für Chrome und Edge: In den Website-Einstellungen für die Adresse "Ton" auf "Zulassen" stellen, dann startet der Ton sofort.
 
@@ -73,6 +75,8 @@ Die Verbindung ist verschlüsselt, das Zertifikat hat sich der Pi aber selbst au
 ## 6. Einstellungen
 
 Die Einstellungen erreichst du über das Zahnrad in der Kopfzeile. Mit "Speichern" werden sie übernommen. Ändern sich Reflektor, Rufzeichen, Monitor-TGs oder Stationsangaben, startet FMNetWeb SvxLink dabei kurz neu (etwa eine Sekunde ohne Verbindung).
+
+Oben auf der Seite zeigt die Systemüberwachung die CPU-Belastung, die CPU-Temperatur, die RAM-Auslastung und den Festplatten-Füllstand des Linux-PCs. Links steht die CPU als Balken und als Verlauf der letzten zwei Minuten. Rechts stehen Temperatur, Arbeitsspeicher und Festplatte als Balken. Der Temperatur-Balken geht von 0 bis 100 Grad. Arbeitsspeicher und Festplatte zeigen den belegten und den gesamten Platz. Der CPU-Verlauf ist so hoch wie die rechte Seite. Die Werte kommen sparsam aus dem System und belasten einen normalen Linux-PC und einen Raspberry Pi kaum. Fehlt der Temperatursensor, bleibt die Temperatur leer.
 
 **Reflektor**
 
@@ -85,19 +89,26 @@ Die Einstellungen erreichst du über das Zahnrad in der Kopfzeile. Mit "Speicher
 - Standard-TG: die TG, die nach dem Start gewählt ist (Vorgabe 262).
 - Monitor-TGs: TGs, die du zusätzlich mithörst (Vorgabe 262). Höchstens 28: Das FM-Funknetz erlaubt 30 Monitor-TGs je Station, zwei davon belegt FMNetWeb für die SSTV-TGs 26599 und 265990.
 - Favoriten-TGs (Blättern): die TGs, durch die die Tasten ◀ TG und TG ▶ blättern (Vorgabe 262 und 20).
-- Buddys (Rufzeichen): Stationen, über die du Bescheid wissen willst, mit Komma getrennt. Spricht ein Buddy auf einer anderen TG, erscheint über „Zuletzt gehört“ ein Hinweis mit Link zum Wechseln. Ein Rufzeichen ohne Zusatz (DL1ABC) gilt für alle Stationen dieses Rufzeichens, also auch DL1ABC-APP oder DL1ABC-L.
+- Buddys (Rufzeichen): Stationen, über die du Bescheid wissen willst, mit Komma getrennt. Spricht ein Buddy auf einer anderen TG, erscheint unter SENDEN im Steuerungsabschnitt ein Hinweis mit Link zum Wechseln. Ein Rufzeichen ohne Zusatz (DL1ABC) gilt für alle Stationen dieses Rufzeichens, also auch DL1ABC-APP oder DL1ABC-L.
 
 **Betrieb**
 
 - Suchlauf-Haltezeit (s): wie lange der Suchlauf auf einer TG mit Aktivität bleibt.
 - Max. Sendezeit (s): danach wird eine Sendung automatisch beendet.
 - Empfangspuffer (ms): größer = stabilerer Ton, aber mehr Verzögerung.
+- Automatischer SSTV-Empfang bei offener Seite: Standardmäßig an. Gilt, solange die Funkseite in einem Browser offen ist. Nach der Wartezeit ohne eigene Sendung wechselt FMNetWeb selbst auf die SSTV-TG, auf der gerade ein Bild kommt, holt es und kehrt danach zurück. Ausgeschaltet bleibt die Station auf der gewählten TG; der SSTV-Reiter und der Hinweis zum Umschalten bleiben.
+- Automatischer SSTV-Empfang bei geschlossener Seite: Standardmäßig an. Gilt, wenn kein Browser verbunden ist und nur der Linux-PC läuft. Dann holt der Linux-PC das Bild und legt es in die Galerie. Ausgeschaltet bleibt die Station auf der gewählten TG.
+- Wartezeit nach eigener Sendung (s): Vorgabe 120, also 2 Minuten. So lange bleibt FMNetWeb nach der eigenen letzten Sendung auf der gewählten TG. Danach dürfen der automatische SSTV-Empfang und das Folgen von Buddys und Favoriten-TGs umschalten. 0 schaltet sofort um. Auf einer TG, die kein Favorit ist, folgt FMNetWeb einem Buddy oder einer Favoriten-TG sofort.
 
 **Ton**
 
+- Sende-Bitrate: 20, 32, 48 oder 64 kbit/s, Vorgabe 64. Die Bitrate gilt nur für das eigene Senden, auch für den Echotest. Die Abtastrate bleibt 16 kHz. Andere Stationen hörst du in der Bitrate, mit der sie senden. "Speichern" übernimmt die Wahl und startet die Verbindung kurz neu.
 - Lautstärke: Lautstärke des Empfangs.
 - Mikrofon und Lautsprecher: Auswahl der Geräte. Erst nach "Geräte anzeigen (Mikrofon erlauben)" erscheinen die Gerätenamen. Der Balken „Test“ zeigt den Mikrofonpegel, gesendet wird dabei nichts. Ist das Mikrofon schon erlaubt, ist es zum Test aktiv, solange die Einstellungsseite offen ist. Die Wahl des Lautsprechers geht nicht in jedem Browser (nicht auf iPhone und in Firefox).
-- Diese Angaben gelten nur für den Browser, in dem du sie einstellst, und wirken ohne "Speichern".
+- Echounterdrückung, Rauschunterdrückung und automatische Aussteuerung: Vorgabe ist an. Falls der Ton zu schmal wirkt, können die Audiobearbeitungen deaktiviert werden.
+- Hochpass und Tiefpass: Vorgabe 80 Hz und 7000 Hz. Der Hochpass lässt die Tiefen der Stimme durch und hält Rumpeln zurück. Der Tiefpass begrenzt die Höhen. Beide gelten für Senden und Empfang und wirken ohne "Speichern".
+- „Für alle Browser dieser Station“: eingeschaltet gelten die drei Bearbeitungen und die beiden Filter für jeden Browser. Ausgeschaltet gelten sie nur in dem Browser, in dem du sie einstellst. Lautstärke, Mikrofon und Lautsprecher bleiben immer bei diesem Browser.
+- Lautstärke, Mikrofon, Lautsprecher, die drei Bearbeitungen und die beiden Filter wirken ohne "Speichern". Die Sende-Bitrate gilt erst nach "Speichern".
 
 **RC-28:** nur in Chrome, Edge, Opera und Vivaldi am PC, siehe „Icom RC-28“ im Kapitel Bedienung.
 
@@ -120,14 +131,28 @@ Die Einstellungen erreichst du über das Zahnrad in der Kopfzeile. Mit "Speicher
 - Web-Port (HTTPS): Port der Oberfläche (Vorgabe 443).
 - Web-Passwort (optional): leer = Oberfläche ohne Anmeldung. Mit Passwort fragt die Oberfläche danach. Ohne Web-Passwort kann jeder in deinem Heimnetz, der die Seite öffnen kann, unter deinem Rufzeichen senden und die Einstellungen ändern. Nutzen auch andere Personen dein Netz (z. B. ein nicht getrenntes Gäste-WLAN), setze in den Einstellungen ein Passwort.
 
+**Audio-API**
+
+- TCP-Schnittstelle: Standardmäßig aus. Eingeschaltet können andere Programme im Netz die aktuelle TG abfragen und setzen und Ton empfangen oder senden. API und Oberfläche teilen dieselbe Anmeldung und dieselbe TG.
+- API-Port: Vorgabe 4242. Die Änderung gilt ohne Neustart der Weboberfläche.
+- Passwort: Wenn ein Web-Passwort gesetzt ist, kann die API dasselbe Passwort verlangen.
+- Protokoll und Beispiele: [docs/AUDIO-API.md](docs/AUDIO-API.md).
+
 **Oberfläche**
 
-- Skin: „Original“ oder die Farb-Skins „Grün“, „Blau“ und „Orange“. Die Farb-Skins haben ein eigenes Layout: Wasserfall mit Spektrum über die ganze Breite, darunter Display, Tasten und SENDEN. Die Wahl wirkt sofort und gilt für alle Geräte, die diese FMNetWeb-Installation benutzen.
+- Skin: Eine neue Installation startet mit „Standard“, der ursprünglichen Oberfläche. Die anderen Farb-Skins haben ein eigenes Layout: Wasserfall mit Spektrum über die ganze Breite, darunter Display, Tasten und SENDEN. Die Wahl wirkt sofort und gilt für alle Geräte, die diese FMNetWeb-Installation benutzen. Eine schon gewählte Oberfläche bleibt beim Update erhalten.
+- Sprache: Deutsch oder Englisch. Die Wahl wirkt sofort und gilt für alle Browser dieser Station.
 
 ![Funkseite am PC mit dem Skin Blau](docs/img/fmnetweb-pc-skin-blau.png)  
 *Funkseite mit dem Skin „Blau“ von Jörg, DK8DE.*
 
-**Experten** (normalerweise nicht ändern): Zertifikats-Port, APRS-Server und die Server des FM-Funknetzes: MQTT-Server (offizielles MQTT des FM-Funknetzes für „Jetzt aktiv“, „Zuletzt gehört“ und das Auge, Vorgabe mqtt.fm-funknetz.de:1883) und Dashboard (nur TG-Namen, Vorgabe https://dashboard.fm-funknetz.de). Änderungen wirken sofort nach dem Speichern.
+**Netzwerk** steht unter den übrigen Einstellungen. Dort stellst du für eine Schnittstelle DHCP oder eine feste IP-Adresse mit Präfix, Gateway und DNS ein. „Netzwerk übernehmen“ schreibt das auf den Linux-PC. Die feste Adresse bleibt nach einem Neustart erhalten. Eine neue Adresse trennt die Seite; danach die neue IP öffnen. Ist ein WLAN vorhanden, steht dort, mit welchem Netz die Verbindung besteht. „WLAN suchen“ zeigt die Netze, und mit Name und Passwort verbindet „WLAN verbinden“. Das braucht NetworkManager. LAN und WLAN können gleichzeitig aktiv sein: die Seite bleibt über das LAN erreichbar, das Internet kann über ein anderes WLAN-Netz laufen.
+
+**Experten** steht unter dem Netzwerk und ist normalerweise nicht zu ändern: Zertifikats-Port, APRS-Server und die Server des FM-Funknetzes: MQTT-Server (offizielles MQTT des FM-Funknetzes für „Jetzt aktiv“, „Zuletzt gehört“ und das Auge, Vorgabe mqtt.fm-funknetz.de:1883) und Dashboard (nur TG-Namen, Vorgabe https://dashboard.fm-funknetz.de). Änderungen wirken sofort nach dem Speichern.
+
+**SSTV-Galerie:** Darunter wählst du ein Datum und drückst „Ältere Bilder löschen“. FMNetWeb löscht dann auf dem Linux-PC alle SSTV-Bilder, die vor diesem Tag empfangen oder gesendet wurden. Bilder vom gewählten Tag bleiben. Vor dem Löschen fragt die Seite nach und nennt die Anzahl.
+
+Oben in der Titelleiste der Einstellungen sitzt der Knopf zum Herunterfahren. Er fragt, ob der Linux-PC heruntergefahren oder neu gestartet werden soll, oder ob der Vorgang abgebrochen wird.
 
 Unten auf der Seite: "Speichern", "Verbindung testen" und "Echotest (TG 9990)".
 
@@ -139,17 +164,22 @@ Unten auf der Seite: "Speichern", "Verbindung testen" und "Echotest (TG 9990)".
 ![Hauptseite auf dem Handy: Display mit RX-Laufzeit, TG 262, Sprecher und seinem Programm, Historie mit Buddy-Sternen, TG-Tasten mit Favoriten und SENDEN](docs/img/fmnetweb-handy-funk.png)  
 *Hauptseite auf dem Handy.*
 
+**Tablet-Ansicht:** In der Kopfzeile schaltet der Knopf mit den Pfeilen nach außen die Tablet-Ansicht ein. Die Seite nutzt dann die volle Breite. In der Funkansicht sind die Tabellen ausgeblendet, der Wasserfall wird nach unten länger und füllt die freie Höhe. Steuerung, Display und SENDEN bleiben gleich hoch. In der SSTV-Ansicht bleiben nur Empfang, Senden und Galerie; die Bandanzeige entfällt, die Umschaltung der beiden SSTV-TGs bleibt. Empfang und Senden sind gleich hoch, die Galerie steht darunter über die volle Breite in einer Zeile. Wie viele Bilder dort stehen, hängt von der Breite ab. Funk und SSTV schaltest du in der Kopfzeile um. Der Knopf zeigt dann Pfeile nach innen und schaltet zurück.
+
 **Auf dem Handy**, von oben nach unten:
 
-1. Display mit Status, aktueller TG und dem, der gerade spricht. Oben rechts im Display steht ein Auge mit der Zahl der Stationen, die gerade auf deiner TG eingestellt sind. Oben links steht beim Empfang „RX“ und beim Senden „TX“, jeweils mit der Laufzeit des Durchgangs. Unten links steht beim Empfang, mit welchem Programm die Gegenstation sendet (z. B. SvxLink oder eine App), sofern sie das im Netz angibt. Die Versionsnummer von FMNetWeb steht oben in der Leiste neben den Flaggen und in der Fußzeile, jeweils mit Build-Nummer (z. B. „2.1.0 · Build 31“), und unten rechts im Display. Auf sehr schmalen Handys entfällt sie oben in der Leiste.
-2. Historie: die letzten 6 Durchgänge auf deiner TG mit Uhrzeit, Rufzeichen, Name, Ort, Entfernung, Locator und Dauer. Mit ☆ übernimmst du eine Station in die Buddy-Liste.
+1. Display mit Status, aktueller TG und dem, der gerade spricht. Oben rechts im Display steht ein Auge mit der Zahl der Stationen, die gerade auf deiner TG eingestellt sind. Oben links steht beim Empfang „RX“ und beim Senden „TX“, jeweils mit der Laufzeit des Durchgangs. Unten links steht beim Empfang, mit welchem Programm die Gegenstation sendet (z. B. SvxLink oder eine App), sofern sie das im Netz angibt. Die Versionsnummer von FMNetWeb steht oben in der Kopfzeile und in der Fußzeile, jeweils mit Build-Nummer (z. B. „2.1.0 · Build 33“), und unten rechts im Display. Auf sehr schmalen Handys entfällt sie oben in der Leiste.
+2. Historie: die letzten 6 Durchgänge auf deiner TG mit Uhrzeit, Rufzeichen, Name, Ort, Entfernung, Locator und Dauer. Mit ☆ übernimmst du eine Station in die Buddy-Liste. Auf dem Handy zuerst eingeklappt, antippen zum Aufklappen.
 3. TG-Tasten: ◀ TG, ★ Favoriten, TG Speicher, TG eingeben, Suchlauf, TG ▶.
 4. SENDEN.
 5. "📶 Scanner": ein Wasserfall über alle Talkgroups des FM-Funknetzes, von links nach rechts nach Nummer sortiert. Jede Sekunde kommt oben eine Zeile dazu, so siehst du die letzte Minute. Wo gerade gesprochen wird, läuft eine helle Linie; endet die Sendung, reißt die Linie ab. Die Spalte deiner eingestellten TG ist leicht hell hinterlegt. Antippen wechselt auf die TG; es zählt die nächste Linie in Fingerbreite, du musst also nicht genau treffen. Mit der Maus zeigt die Zeile darunter TG, Name und Sprecher. "−", "Alles" und "+" zoomen den Wasserfall; vergrößert lässt er sich seitlich schieben. Der Verlauf beginnt beim Öffnen der Seite. Darunter: "Suchlauf starten/stoppen" und die Wahl, worüber der Suchlauf läuft: "Monitor-TGs" oder "Ganzes Netz" (jede TG, auf der gerade jemand spricht, außer TG 26599). Die Wahl bleibt gespeichert.
-6. "Jetzt aktiv": wer aktuell auf welcher TG spricht. Die Liste hat feste Höhe und scrollt. Antippen wechselt auf diese TG.
-7. Monitor: deine Monitor-TGs mit Namen, immer sichtbar. Antippen stellt den Empfang auf diese TG.
-8. Buddy-Hinweis: erscheint nur, wenn ein Buddy auf einer anderen TG spricht.
-9. Zuletzt gehört.
+6. "Jetzt aktiv": wer aktuell auf welcher TG spricht. Die Liste hat dieselbe Höhe wie „Zuletzt gehört“ und scrollt. Antippen wechselt auf diese TG. Auf dem Handy zuerst eingeklappt, antippen zum Aufklappen.
+6. "Ton (Lautstärke, Mikrofon, Lautsprecher)": eingeklappt. Hier stellst du die Lautstärke ein und wählst Mikrofon und Lautsprecher. Erst nach "Geräte anzeigen (Mikrofon erlauben)" erscheinen die Gerätenamen. Die Wahl des Lautsprechers geht nicht in jedem Browser (nicht auf iPhone und in Firefox).
+7. "RC-28 Drehgeber": nur am PC in Chrome, Edge, Opera und Vivaldi (siehe unten).
+8. Buddy-Hinweis: erscheint unter SENDEN im Steuerungsabschnitt, nur wenn ein Buddy auf einer anderen TG spricht.
+9. Zuletzt gehört: eingeklappt, antippen zum Aufklappen.
+10. Monitor: eingeklappt, antippen zum Aufklappen.
+11. Buddy-Liste: ganz unten, zeigt die markierten Rufzeichen. Mit ✕ entfernst du einen Buddy. Auf dem Handy zuerst eingeklappt, antippen zum Aufklappen.
 
 Am PC stehen dieselben Elemente in zwei Spalten.
 
@@ -158,15 +188,16 @@ Am PC stehen dieselben Elemente in zwei Spalten.
 
 **Tasten und Funktionen**
 
-- Ein/Aus-Knopf (⏻) oben rechts neben dem Zahnrad: trennt die Verbindung zum Funknetz und stellt sie wieder her. Grün heißt verbunden, rot heißt ausgeschaltet; die Statuszeile zeigt dann „Verbindung ausgeschaltet“. Eine laufende Sendung endet dabei. Der Schalter gilt für alle geöffneten Browser. Nach einem Neustart des Dienstes oder des Pi verbindet sich FMNetWeb wieder von selbst.
+- Ein/Aus-Knopf (⏻) oben rechts neben dem Zahnrad: trennt die Verbindung zum Funknetz und stellt sie wieder her. Grün heißt verbunden, rot heißt ausgeschaltet; die Statuszeile zeigt dann „Verbindung ausgeschaltet“. Eine laufende Sendung endet dabei. Der Schalter gilt für alle geöffneten Browser. Nach einem Neustart des Dienstes oder des Linux-PCs verbindet sich FMNetWeb wieder von selbst.
 - ◀ TG und TG ▶ blättern durch die Favoriten.
 - ★ Favoriten: zeigt deine Favoriten-TGs mit Namen; Antippen schaltet direkt um. Das Häkchen „Monitor“ nimmt die TG in die Monitor-TGs auf oder heraus. „Ändern“ gibt der TG einen eigenen Namen (bis 40 Zeichen, leer = wieder der offizielle Name). „Entfernen“ löscht die TG aus den Favoriten und, falls gesetzt, auch aus den Monitor-TGs. Favoriten, Monitor-TGs und eigene Namen gelten für alle Geräte, die diese FMNetWeb-Installation benutzen.
-- Buddys: In der Historie unter dem Display steht neben jeder fremden Station ein ☆. Antippen übernimmt das Rufzeichen in die Buddy-Liste (★), nochmal Antippen entfernt es. Spricht ein Buddy irgendwo im Netz, erscheint über „Zuletzt gehört“ der Hinweis „★ DL1ABC spricht auf TG … wechseln ›“; Antippen wechselt auf diese TG, ✕ blendet den Hinweis für diesen Durchgang aus. In „Jetzt aktiv“ sind Buddys mit ★ markiert.
+- Buddys: In der Historie unter dem Display steht neben jeder fremden Station ein ☆. Antippen übernimmt das Rufzeichen in die Buddy-Liste (★), nochmal Antippen entfernt es. Ganz unten zeigt die Buddy-Liste alle markierten Rufzeichen; mit ✕ entfernst du einen Eintrag. Spricht ein Buddy irgendwo im Netz, erscheint unter SENDEN im Steuerungsabschnitt der Hinweis „★ DL1ABC spricht auf TG … wechseln ›“; Antippen wechselt auf diese TG, ✕ blendet den Hinweis für diesen Durchgang aus. In „Jetzt aktiv“ sind Buddys mit ★ markiert.
 - TG Speicher: übernimmt die gerade eingestellte TG in die Favoriten. Ist sie schon gespeichert, steht dort „TG gespeichert“.
 - TG eingeben: eine beliebige TG-Nummer direkt wählen.
 - Auge (👁) im Display: zeigt alle Stationen, die gerade auf deiner TG eingestellt sind, mit Name, Ort, Locator und Entfernung, die nächste zuerst. Am PC reicht es, mit der Maus auf das Auge zu zeigen. Darunter stehen unter „Hören im Monitor mit“ die Stationen, die deine TG nur als Monitor-TG mithören; die Zahl am Auge zählt sie nicht mit. Die Daten kommen vom offiziellen MQTT des FM-Funknetzes. Solange die Oberfläche offen ist, fragt FMNetWeb sie alle 3 Minuten ab, während eines Gesprächs auf deiner TG kommen Änderungen sofort. Direkt nach dem Start steht am Auge kurz „–“, bis die ersten Daten da sind.
 - Historie unter dem Display: zählt nur Durchgänge, die du auf deiner eingestellten TG gehört hast, nicht im Suchlauf. Jede TG hat ihre eigene Historie; nach einem Neustart des Dienstes ist sie leer.
 - Suchlauf: wechselt über die Monitor-TGs oder, mit "Ganzes Netz" im Scanner, über alle aktiven TGs. Auf jeder TG bleibt er die eingestellte Haltezeit, gezählt ab dem Wechsel; danach geht es zur nächsten aktiven TG, sobald auf der aktuellen gerade niemand spricht. Ein laufendes QSO verlängert die Haltezeit nicht.
+- Lautstärke: der Lautsprecher-Knopf neben dem Suchlauf öffnet die Regler für Empfang und Mikrofon. Darunter zeigen zwei Balken den Empfangspegel und den Mikrofonpegel. Das Mikrofon wird dafür nur gemessen, gesendet wird nichts.
 - SENDEN: gedrückt halten und sprechen, loslassen beendet die Sendung. Beim ersten Mal fragt der Browser nach dem Mikrofon.
 - Am PC: Leertaste gedrückt halten wie SENDEN (nicht, solange du in ein Textfeld tippst).
 
@@ -175,7 +206,7 @@ Am PC stehen dieselben Elemente in zwei Spalten.
 
 **Icom RC-28 (USB-Drehgeber)**
 
-Am PC kannst du den Icom RC-28 als Bedienteil anschließen. Das geht in Chrome, Edge, Opera und Vivaldi. Firefox, Safari und das iPhone unterstützen das nicht. Der RC-28 steckt am PC, an dem du sitzt, nicht am Pi.
+Am PC kannst du den Icom RC-28 als Bedienteil anschließen. Das geht in Chrome, Edge, Opera und Vivaldi. Firefox, Safari und das iPhone unterstützen das nicht. Der RC-28 steckt am PC, an dem du sitzt, nicht am Linux-PC, auf dem FMNetWeb läuft.
 
 1. RC-28 per USB einstecken und FMNetWeb im Browser öffnen.
 2. Einmal in die Seite klicken (Ton und Mikrofon freigeben).
@@ -201,14 +232,14 @@ sudo udevadm control --reload-rules
 Oben gibt es zwei Reiter: "📻 Funk" und "📷 SSTV". SSTV läuft auf den beiden SSTV-TGs 26599 und 265990.
 
 - Beim Öffnen von "📷 SSTV" wechselt FMNetWeb auf die gewählte SSTV-TG (beim ersten Mal 26599) und hält den Suchlauf an. Gehst du zurück auf "📻 Funk", kehrt es zur vorherigen TG zurück, und ein vorher laufender Suchlauf startet wieder. Das gilt auch, wenn du die Seite schließt.
-- Zwei TGs: Oben in der Empfangskarte schaltest du zwischen TG 26599 und TG 265990 um. Die gewählte TG gilt für Empfang und Senden. Sendet jemand auf der anderen TG, erscheint ein Hinweis mit einem Knopf zum Umschalten; automatisch springt FMNetWeb nicht.
+- Zwei TGs: Oben in der Empfangskarte schaltest du zwischen TG 26599 und TG 265990 um. Die gewählte TG gilt für Empfang und Senden. Ist der automatische SSTV-Empfang eingeschaltet (Einstellungen, Vorgabe) und du hast länger als die eingestellte Wartezeit nicht selbst gesendet, wechselt FMNetWeb selbst auf die andere SSTV-TG, holt das Bild und kehrt danach zur gewählten TG zurück. Das gilt auch, wenn du gerade nicht in der SSTV-Ansicht bist. Hast du kürzlich selbst gesendet oder ist der automatische Empfang ausgeschaltet, erscheint stattdessen ein Hinweis mit einem Knopf zum Umschalten.
 - Ein roter, pulsierender Punkt am Reiter "📷 SSTV" zeigt, dass gerade jemand auf einer der beiden SSTV-TGs sendet, auch wenn du auf einer anderen TG bist. Fährst du mit der Maus darüber, steht dort das Rufzeichen. In "Jetzt aktiv" erscheinen die SSTV-TGs nicht.
 - Empfang: Sendet jemand auf der gewählten TG ein Bild, baut es sich links (am Handy oben) Zeile für Zeile auf. Bist du gerade in der Funk-Ansicht auf einer SSTV-TG, erscheint ein Hinweis; antippen öffnet die SSTV-Ansicht. Den Modus erkennt FMNetWeb selbst am VIS-Vorspann (bei MP mit 16-Bit-VIS), du musst nichts einstellen. Zum Antworten stellt sich die Modusauswahl beim Senden automatisch auf den empfangenen Modus um (nicht während du selbst sendest und nicht, wenn der Modus für deine maximale Sendezeit zu lang ist). Schaltest du mitten in ein Bild hinein, wird der Rest trotzdem an der richtigen Stelle aufgebaut; der verpasste obere Teil bleibt schwarz. Das klappt für alle Modi, auch beim zweiten Bild im selben Durchgang und wenn der Sender mitten im Bild den Modus wechselt; ist die Lage unbekannt, wird der Rest am Ende unten ins Bild gesetzt. Gehen durch Paketverlust einzelne Zeilen verloren, werden die Lücken im Bild ausgebessert. Sendet jemand einen Modus, den FMNetWeb nicht kann, steht unter dem Bild z. B. "Modus nicht unterstützt: Martin M3 (VIS 32)".
-- "SSTV-Töne stumm" (unter dem Empfangsbild): schaltet den Lautsprecher nur ab, solange ein SSTV-Signal läuft, vom VIS-Vorspann bis zum Bildende. Sprache auf den SSTV-TGs bleibt hörbar, das Bild wird trotzdem empfangen. Die Einstellung gilt für dieses Gerät und bleibt gespeichert.
+- "SSTV-Töne stumm" (unter dem Empfangsbild): schaltet den Lautsprecher nur ab, solange ein SSTV-Signal läuft, vom VIS-Vorspann bis zum Bildende. Das gilt auch, wenn die SSTV-TGs gerade nur mitgehört werden, weil eine andere TG gewählt ist. Sprache auf den SSTV-TGs bleibt hörbar, das Bild wird trotzdem empfangen. Die Einstellung gilt für dieses Gerät und bleibt gespeichert.
 - Senden: "Bild wählen", Modus wählen und "Senden" drücken. Die Modusliste ist nach Familie gruppiert (Tabelle unten) und die Wahl bleibt auf diesem Gerät gespeichert; voreingestellt ist Martin M1 mit knapp 2 Minuten, Robot36 dauert 37 Sekunden. Die Vorschau zeigt genau das Bild, das gesendet wird: auf das richtige Format zugeschnitten und, wenn eingeschaltet, mit deinem Rufzeichen oben links. Im Textfeld darunter kannst du zusätzlich einen kurzen Text eingeben (bis 40 Zeichen, z. B. "73 de DL1ABC · JO51"); er erscheint unten mittig im Bild und bleibt für die nächste Sendung gespeichert. Gesendet wird nur, wenn gerade niemand auf der gewählten TG spricht. "Abbrechen" beendet die Sendung sofort.
 - Kamera: Neben "Bild wählen" gibt es "Kamera". Sie zeigt ein Live-Bild in der Sendevorschau; "Auslösen" hält es an, danach geht es weiter wie bei einem gewählten Bild (Rufzeichen, Text). Hat das Gerät mehrere Kameras, kannst du eine auswählen; die Wahl bleibt gespeichert. Es ist die Kamera des Geräts, auf dem der Browser läuft, und der Browser fragt dich vorher nach der Erlaubnis. Die Kamera wird nach "Auslösen", "Abbrechen", beim Verlassen der Ansicht und beim Sendestart wieder freigegeben. "Abbrechen" beendet die Live-Vorschau, ohne ein Bild aufzunehmen. Mögliche Meldungen: "Kamera nicht freigegeben" (Erlaubnis fehlt), "Keine Kamera gefunden", "Kamera nicht verfügbar" (z. B. von einem anderen Programm belegt).
 - Lass den Bildschirm während des Sendens an und die Seite geöffnet.
-- Galerie: die letzten 20 Bilder, empfangene und eigene ("gesendet"). Jedes Bild trägt die TG, auf der es kam, auch im Dateinamen. Antippen zeigt das Bild groß, "Speichern" lädt es als PNG herunter. Die Galerie gibt es nur in diesem Browser auf diesem Gerät.
+- Galerie: Im Galerieblock stehen auf dem Handy die letzten 6 Bilder. Am Desktop und in der Tablet-Ansicht steht die Galerie in einer Zeile über die volle Breite, die Anzahl der Bilder richtet sich nach der Breite. Empfang und Senden sind dabei gleich hoch. Empfangene und eigene ("gesendet") sind dabei. Die Bilder liegen auf dem Linux-PC. Jedes Bild trägt die TG, auf der es kam, auch im Dateinamen. Antippen öffnet die Großansicht. Dort blätterst du mit den Knöpfen am Bildrand, den Pfeiltasten oder durch Wischen durch alle gespeicherten Bilder. Beim Wischen blendet das große Bild weich aus und das nächste ein. Unter dem Bild stehen die Kleinansichten. Geladen werden zuerst die Bilder um das aktuelle Bild, höchstens zehn auf einmal. Schiebst du die Leiste weiter, kommen die nächsten nach und nach dazu; weit entfernte Kleinansichten werden wieder entladen, damit der Browser auch bei vielen Bildern flüssig bleibt. Mit dem Finger schiebst du die Leiste hin und her. Das gerade große Bild ist umrahmt, ein Tipp darauf springt dorthin. Hat das Bild mehr Pixel als in die Großansicht passen, vergrößert ein Tipp darauf die Ansicht; dann kannst du das Bild verschieben und mit einem weiteren Tipp wieder verkleinern. In der kleinen Großansicht greifen Blättern und Wischen wieder. "Speichern" lädt das Bild herunter, "Löschen" entfernt es vom Linux-PC.
 - Ist die maximale Sendezeit in den Einstellungen kürzer als ein Bild, ist dieser Modus gesperrt. Die Dauern in der Tabelle gelten mit VIS-Vorspann.
 - EasyPal (digitale Bildübertragung): siehe „EasyPal (HamDRM)“ weiter unten.
 
@@ -298,7 +329,7 @@ Der Browser hat das Mikrofon verweigert. Auf das Schloss in der Adressleiste tip
 Ist in der Kopfzeile 🔇 zu sehen, einmal in die Seite tippen. In Chrome oder Edge hilft die Website-Einstellung "Ton: Zulassen". Lautstärke in den Einstellungen unter "Ton" und am Gerät prüfen, Stumm-Schalter am iPhone beachten.
 
 **Ton hakt**
-Den Empfangspuffer in den Einstellungen erhöhen (zum Beispiel auf 300 bis 500 ms). Das WLAN prüfen: Der Pi sollte guten Empfang haben, besser per LAN-Kabel angeschlossen sein.
+Den Empfangspuffer in den Einstellungen erhöhen (zum Beispiel auf 300 bis 500 ms). Das WLAN prüfen: Der Linux-PC sollte guten Empfang haben, besser per LAN-Kabel angeschlossen sein.
 
 **Port belegt**
 Läuft auf Port 443 schon ein anderes Programm, weicht der Installer auf 8443 aus oder fragt nach. Einen bestimmten Port wählst du so:
@@ -326,7 +357,7 @@ Dienst neu starten: `sudo systemctl restart fmnetweb`
 
 **Update installieren:** Ist eine neue Version da, zeigt die Hauptseite einen kleinen Punkt am Zahnrad. Unter **Einstellungen → Über FMNetWeb** steht dann „Update verfügbar: …“. Ein Klick auf **Update installieren** zeigt zuerst, was neu ist. Nach der Bestätigung wird das Paket geladen, seine Prüfsumme geprüft und das Update installiert. Der Dienst startet dabei neu, laufende Verbindungen werden kurz getrennt; danach lädt die Seite von selbst neu. Die Änderungen der installierten Version stehen jederzeit unter **Was ist neu?** (klappt nach einem Update einmal von selbst auf). Mit **Nach Update suchen** lässt sich jederzeit sofort prüfen.
 
-Beim ersten Update auf Version 2 wird SvxLink einmal gebaut (auf einem Pi 20 bis 40 Minuten); so lange läuft die alte Version weiter. Programm und Server-Zertifikat werden erneuert, deine Einstellungen und das Zertifikat der Zertifikats-Stelle bleiben erhalten (iPhones müssen das Profil nicht neu laden). Schlägt ein Update fehl (z. B. falsche Prüfsumme), läuft die alte Version weiter und die Seite zeigt den Fehler. Einzelheiten stehen in `/var/log/fmnetweb-update.log`.
+Beim ersten Update auf Version 2 wird SvxLink einmal gebaut. Das dauert auf einem Linux-PC oder einem Raspberry Pi 3, 4 oder 5 etwa 20 bis 40 Minuten, auf einem kleinen Pi mit wenig Arbeitsspeicher auch mehrere Stunden. So lange läuft die alte Version weiter. Enthält das installierte SvxLink noch die alten Sprachfilter bei 300 Hz und um 5 kHz, baut das Update SvxLink neu und ersetzt die bisherige Programmdatei. Ein vorhandener Baustand bleibt dabei erhalten, deshalb werden nur die geänderten Dateien neu übersetzt. Ist die Fassung ohne diese Filter schon vorhanden, entfällt der Bau. Programm und Server-Zertifikat werden erneuert, deine Einstellungen und das Zertifikat der Zertifikats-Stelle bleiben erhalten (iPhones müssen das Profil nicht neu laden). Schlägt ein Update fehl (z. B. falsche Prüfsumme), läuft die alte Version weiter und die Seite zeigt den Fehler. Einzelheiten stehen in `/var/log/fmnetweb-update.log`.
 
 **Was übertragen wird:** Bei der Update-Prüfung übermittelt FMNetWeb an df6ax.de die Softwareversion, eine anonyme Geräte-ID (ein Prüfwert, aus dem sich das Gerät nicht ablesen lässt) und – sofern nicht abgeschaltet – das Rufzeichen. Das dient nur der Übersicht, wie viele Installationen welche Version nutzen. Das Rufzeichen lässt sich unter **Einstellungen → Über FMNetWeb** mit „Rufzeichen bei der Update-Prüfung mitsenden“ abschalten.
 
@@ -359,4 +390,4 @@ Den vollständigen Lizenztext enthalten die Datei LICENSE im Programmpaket und d
 
 **Amateurfunk-Hinweis:** Senden über das FM-Funknetz ist nur mit gültiger Amateurfunk-Zulassung und eigenem Zugang erlaubt.
 
-Die Verbindung zum FM-Funknetz hält das unveränderte SvxLink von Tobias Blomberg, SM0SVX (https://github.com/sm0svx/svxlink, GPL). FMNetWeb startet es als eigenen Prozess.
+Die Verbindung zum FM-Funknetz hält SvxLink von Tobias Blomberg, SM0SVX (https://github.com/sm0svx/svxlink, GPL). FMNetWeb startet es als eigenen Prozess. Für den Browser-Ton sind die festen Sprachfilter entfernt.

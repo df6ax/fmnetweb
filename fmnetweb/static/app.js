@@ -110,10 +110,66 @@
     }
     return '';
   }
-  function toggleBuddy(call) {
+  function buddySwitchOf(call) {
     const b = buddyOf(call);
-    if (b) send({ cmd: 'buddy_remove', call: b });
-    else send({ cmd: 'buddy_add', call: baseCall(call) });
+    const list = st && Array.isArray(st.buddy_switch) ? st.buddy_switch : [];
+    return !!(b && list.indexOf(b) >= 0);
+  }
+  function buddyLevel(call) {
+    if (!buddyOf(call)) return 0;
+    return buddySwitchOf(call) ? 2 : 1;
+  }
+  function buddyMark(level) {
+    return level === 2 ? '★★' : level === 1 ? '★' : '☆';
+  }
+  function buddyTitle(call, level) {
+    const who = baseCall(call);
+    if (level === 2) return who + ' aus der Buddy-Liste entfernen';
+    if (level === 1) return who + ' sofort folgen, wenn er spricht';
+    return who + ' in die Buddy-Liste übernehmen';
+  }
+  function stepBuddy(call) {
+    const b = buddyOf(call);
+    const level = buddyLevel(call);
+    if (level === 0) send({ cmd: 'buddy_add', call: baseCall(call) });
+    else if (level === 1) send({ cmd: 'buddy_switch', call: b, on: true });
+    else send({ cmd: 'buddy_remove', call: b });
+  }
+  let buddyListKey = '';
+  function renderBuddyList() {
+    const box = $('buddy-items');
+    const empty = $('buddy-empty');
+    if (!box || !empty) return;
+    const list = st && Array.isArray(st.buddies) ? st.buddies : [];
+    const switches = st && Array.isArray(st.buddy_switch) ? st.buddy_switch : [];
+    const key = JSON.stringify([list, switches]);
+    if (key === buddyListKey) return;
+    buddyListKey = key;
+    box.textContent = '';
+    for (const call of list) {
+      const li = el('li', 'buddy-item');
+      const follow = switches.indexOf(call) >= 0;
+      const star = el('button', 'buddy-star' + (follow ? ' follow' : ''), follow ? '★★' : '★');
+      star.type = 'button';
+      star.dataset.call = call;
+      const stitle = follow
+        ? call + ' nur melden, nicht selbst wechseln'
+        : call + ' sofort folgen, wenn er spricht';
+      star.title = stitle;
+      star.setAttribute('aria-label', stitle);
+      star.setAttribute('aria-pressed', follow ? 'true' : 'false');
+      li.appendChild(star);
+      li.appendChild(el('span', 'buddy-call', call));
+      const rm = el('button', 'buddy-rm', '✕');
+      rm.type = 'button';
+      rm.dataset.call = call;
+      const t = call + ' aus der Buddy-Liste entfernen';
+      rm.title = t;
+      rm.setAttribute('aria-label', t);
+      li.appendChild(rm);
+      box.appendChild(li);
+    }
+    empty.classList.toggle('hidden', list.length > 0);
   }
 
   // Hinweis „Buddy spricht auf TG …“ – antippen wechselt dorthin
@@ -123,15 +179,27 @@
     const cur = st ? st.tg : null;
     const hits = [];
     const live = new Set();
+    const seenTg = new Set();
+    const favSwitch = st && Array.isArray(st.favorite_switch) ? st.favorite_switch : [];
     for (const it of activeItems) {
       if (typeof it.tg !== 'number' || !buddyOf(it.call)) continue;
       const k = it.call + '|' + it.tg + '|' + (it.since || 0);
       live.add(k);
       if (it.tg === cur || buddyHidden.has(k)) continue;
-      hits.push({ it: it, k: k });
+      hits.push({ it: it, k: k, fav: false });
+      seenTg.add(it.tg);
+    }
+    for (const it of activeItems) {
+      if (typeof it.tg !== 'number' || favSwitch.indexOf(it.tg) < 0) continue;
+      if (seenTg.has(it.tg)) continue;
+      const k = 'fav|' + it.tg + '|' + (it.call || '') + '|' + (it.since || 0);
+      live.add(k);
+      seenTg.add(it.tg);
+      if (it.tg === cur || buddyHidden.has(k)) continue;
+      hits.push({ it: it, k: k, fav: true });
     }
     for (const k of [...buddyHidden]) if (!live.has(k)) buddyHidden.delete(k);
-    const key = JSON.stringify(hits.map((h) => [h.k, h.it.tg_name || tgName(h.it.tg), h.it.name]));
+    const key = JSON.stringify(hits.map((h) => [h.k, h.fav, h.it.tg_name || tgName(h.it.tg), h.it.name]));
     if (key === buddyKey) return;
     buddyKey = key;
     const bar = $('buddy-bar');
@@ -143,7 +211,7 @@
       go.type = 'button';
       go.dataset.tg = String(it.tg);
       const nm = it.tg_name || tgName(it.tg);
-      go.appendChild(el('span', 'buddy-ic', '★'));
+      go.appendChild(el('span', 'buddy-ic', h.fav ? '★' : buddyMark(buddyLevel(it.call) || 1)));
       const txt = el('span', 'buddy-txt');
       txt.appendChild(el('b', '', it.call));
       txt.appendChild(el('span', 'buddy-sp', ' spricht'));
@@ -431,19 +499,28 @@
       head.classList.add('offline');
       dot.className = 'dot warn';
       status.textContent = 'Keine Verbindung zum Dienst – neuer Versuch …';
+      status.title = '';
     } else {
       head.classList.remove('offline');
       const s = st ? st.state : '';
       const call = st && st.callsign ? st.callsign : '';
       if (s === 'verbunden') {
         dot.className = 'dot ok';
-        status.textContent = 'verbunden' + (call ? ' · ' + call : '');
+        // Die grüne LED zeigt die Verbindung, sichtbar bleibt nur das Rufzeichen.
+        status.textContent = call;
+        status.title = 'verbunden' + (call ? ' · ' + call : '');
       } else if (s === 'verbinde') {
         dot.className = 'dot warn';
         status.textContent = (st && st.status_text) || 'Verbinde …';
+        status.title = '';
+      } else if (s === 'getrennt') {
+        dot.className = 'dot bad';
+        status.textContent = 'Getrennt';
+        status.title = '';
       } else {
         dot.className = 'dot bad';
-        status.textContent = (st && st.status_text) || 'getrennt';
+        status.textContent = (st && st.status_text) || 'Getrennt';
+        status.title = '';
       }
       head.title = st && st.server ? 'Server: ' + st.server : '';
     }
@@ -458,7 +535,8 @@
     lb.setAttribute('aria-label', lt);
     if (wsOpen && !linkOn) {
       dot.className = 'dot bad';
-      status.textContent = 'Verbindung ausgeschaltet';
+      status.textContent = 'Getrennt';
+      status.title = 'Verbindung ausgeschaltet';
     }
 
     // Display
@@ -494,7 +572,9 @@
     renderLine();
     renderEye();
     renderHistory();
+    renderLastheard();
     renderBuddyBar();
+    renderBuddyList();
 
     // Tasten
     const scanOn = !!(st && st.scan && st.scan.enabled);
@@ -630,22 +710,22 @@
   function renderHistory() {
     const items = st && Array.isArray(st.history) ? st.history.slice(0, HIST_ROWS) : [];
     const tg = st && st.tg ? st.tg : null;
-    const key = tg + '|' + JSON.stringify(items) + '|' + JSON.stringify(st ? st.buddies : null);
+    const key = tg + '|' + JSON.stringify(items) + '|' + JSON.stringify(st ? [st.buddies, st.buddy_switch] : null);
     if (key === histKey) return;
     histKey = key;
-    $('hist-title').textContent = tg ? 'ZULETZT AUF TG ' + tg : 'ZULETZT GEHÖRT';
+    const histLabel = document.querySelector('#hist-title .hist-title-text');
+    if (histLabel) histLabel.textContent = tg ? 'Zuletzt auf TG ' + tg : 'Zuletzt auf dieser TG';
     const ol = $('hist-list');
     ol.textContent = '';
-    for (let i = 0; i < HIST_ROWS; i++) {
+    if (!items.length) {
+      const li = el('li', 'blank');
+      li.appendChild(el('span', 'h-time', ''));
+      li.appendChild(el('span', 'h-main', 'Noch nichts gehört.'));
+      li.appendChild(el('span', 'h-right'));
+      ol.appendChild(li);
+    }
+    for (let i = 0; i < items.length; i++) {
       const it = items[i];
-      if (!it) {
-        const li = el('li', 'blank');
-        li.appendChild(el('span', 'h-time', ''));
-        li.appendChild(el('span', 'h-main', i === 0 && !items.length ? 'Noch nichts gehört.' : ''));
-        li.appendChild(el('span', 'h-right'));
-        ol.appendChild(li);
-        continue;
-      }
       const li = el('li', it.own ? 'own' : '');
       li.appendChild(el('span', 'h-time', it.ts ? fmtClock(it.ts) : ''));
       const main = el('div', 'h-main');
@@ -663,15 +743,14 @@
       const right = el('span', 'h-right');
       right.appendChild(el('span', 'h-dur', fmtDur(it.duration || 0)));
       if (it.call && !it.own) {
-        const isB = !!buddyOf(it.call);
-        const bb = el('button', 'h-buddy' + (isB ? ' on' : ''), isB ? '★' : '☆');
+        const level = buddyLevel(it.call);
+        const bb = el('button', 'h-buddy' + (level ? ' on' : '') + (level === 2 ? ' follow' : ''), buddyMark(level));
         bb.type = 'button';
         bb.dataset.call = it.call;
-        const t = isB ? baseCall(it.call) + ' aus der Buddy-Liste entfernen'
-          : baseCall(it.call) + ' in die Buddy-Liste übernehmen';
+        const t = buddyTitle(it.call, level);
         bb.title = t;
         bb.setAttribute('aria-label', t);
-        bb.setAttribute('aria-pressed', String(isB));
+        bb.setAttribute('aria-pressed', level ? 'true' : 'false');
         right.appendChild(bb);
       }
       li.appendChild(right);
@@ -744,12 +823,13 @@
       const b = el('button', 'row' + (it.tg === cur ? ' own' : ''));
       b.type = 'button';
       b.dataset.tg = String(it.tg);
+      b.title = 'Antippen = wechseln';
       const top = el('span', 'r-top');
       const left = el('span', 'r-left');
       left.appendChild(el('b', '', String(it.tg)));
       const nm = it.tg_name || tgName(it.tg);
       if (nm) left.appendChild(document.createTextNode(' ' + nm));
-      const right = el('span', 'r-right', '◀ ' + (buddyOf(it.call) ? '★ ' : '') + (it.call || '?') + ' · ');
+      const right = el('span', 'r-right', '◀ ' + (buddyLevel(it.call) ? buddyMark(buddyLevel(it.call)) + ' ' : '') + (it.call || '?') + ' · ');
       const t = el('span', 'since', '');
       t.dataset.since = String(it.since || 0);
       right.appendChild(t);
@@ -775,7 +855,8 @@
 
   function renderMonitor() {
     const mon = st && Array.isArray(st.monitor) ? st.monitor : [];
-    $('mon-sum').textContent = 'Monitor';
+    const monLabel = document.querySelector('#mon-sum .mon-sum-text');
+    if (monLabel) monLabel.textContent = 'Monitor';
     const ul = $('monitor');
     ul.textContent = '';
     const cur = st ? st.tg : null;
@@ -806,6 +887,17 @@
       const nm = it.tg_name || tgName(it.tg);
       top.appendChild(el('span', 'grow', (it.call || '?') + ' · TG ' + it.tg + (nm ? ' ' + nm : '')));
       top.appendChild(el('span', 'mono', fmtDur(it.duration || 0)));
+      if (it.call) {
+        const level = buddyLevel(it.call);
+        const bb = el('button', 'h-buddy lh-buddy' + (level ? ' on' : '') + (level === 2 ? ' follow' : ''), buddyMark(level));
+        bb.type = 'button';
+        bb.dataset.call = it.call;
+        const t = buddyTitle(it.call, level);
+        bb.title = t;
+        bb.setAttribute('aria-label', t);
+        bb.setAttribute('aria-pressed', level ? 'true' : 'false');
+        top.appendChild(bb);
+      }
       li.appendChild(top);
       const sub = el('div', 'lh-sub');
       fillStation(sub, it);
@@ -840,9 +932,34 @@
     const db = 20 * Math.log10(rms);
     return Math.max(0, Math.min(100, (db + 50) * 2));
   }
+  let volMicLevel = 0;
+  function sampleMicLevel() {
+    if (!micAnalyser || !micBuf || !micStream) return 0;
+    micAnalyser.getFloatTimeDomainData(micBuf);
+    let sum = 0;
+    for (let i = 0; i < micBuf.length; i++) sum += micBuf[i] * micBuf[i];
+    return Math.sqrt(sum / micBuf.length);
+  }
+  function paintVolMeter(barId, rms) {
+    const bar = $(barId);
+    if (!bar) return;
+    const pct = meterPct(rms);
+    bar.style.width = pct.toFixed(1) + '%';
+    const meter = bar.parentElement;
+    if (meter) meter.setAttribute('aria-valuenow', String(Math.round(pct)));
+  }
+  function paintVolMeters() {
+    const dlg = $('vol-dialog');
+    if (!dlg || !dlg.open) return;
+    paintVolMeter('vol-rx-meter', rxLevel);
+    volMicLevel = Math.max(volMicLevel, sampleMicLevel());
+    paintVolMeter('vol-mic-meter', volMicLevel);
+    volMicLevel *= 0.88;
+  }
   function animate() {
     const level = (txConfirmed() || txPending()) ? micLevel : rxLevel;
     $('d-meter').style.width = meterPct(level).toFixed(1) + '%';
+    paintVolMeters();
     rxLevel *= 0.88;
     micLevel *= 0.88;
     requestAnimationFrame(animate);
@@ -868,6 +985,7 @@
   const TXT_NO_SINK = 'Lautsprecher-Auswahl wird von diesem Browser nicht unterstützt – Ausgabe über das Systemgerät.';
   let micStream = null;
   let micSource = null;
+  let micGain = null;
   let micAnalyser = null;
   let micBuf = null;
   let sinkMode = '';        // 'context' | 'element' | ''
@@ -945,9 +1063,39 @@
     }
   }
 
+  let micPrefs = { echoCancellation: true, noiseSuppression: true, autoGainControl: true,
+                   highpassHz: 80, lowpassHz: 7000 };
+
+  async function loadMicPrefs() {
+    if (window.FMNW_AUDIO) return window.FMNW_AUDIO.effective();
+    return { echoCancellation: true, noiseSuppression: true, autoGainControl: true,
+             highpassHz: 80, lowpassHz: 7000 };
+  }
+
+  function applyToneFilter(prefs) {
+    const p = window.FMNW_AUDIO ? window.FMNW_AUDIO.normalize(prefs || {}) : {
+      highpassHz: 80, lowpassHz: 7000,
+    };
+    const msg = { type: 'filter', highpass: p.highpassHz, lowpass: p.lowpassHz };
+    if (txNode) txNode.port.postMessage(msg);
+    if (rxNode) rxNode.port.postMessage(msg);
+  }
+
+  function micFlagsSame(a, b) {
+    return !!a.echoCancellation === !!b.echoCancellation
+      && !!a.noiseSuppression === !!b.noiseSuppression
+      && !!a.autoGainControl === !!b.autoGainControl;
+  }
+
   // Öffnet das Mikrofon (id '' = Standard) und ersetzt die bisherige Quelle.
   async function openMic(id) {
-    const base = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+    const prefs = await loadMicPrefs();
+    micPrefs = prefs;
+    const base = {
+      echoCancellation: prefs.echoCancellation !== false,
+      noiseSuppression: prefs.noiseSuppression !== false,
+      autoGainControl: prefs.autoGainControl !== false,
+    };
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -973,13 +1121,19 @@
       micAnalyser.fftSize = 1024;
       micBuf = new Float32Array(micAnalyser.fftSize);
       txNode = node;
+      applyToneFilter(prefs);
     }
     if (micSource) micSource.disconnect();
     if (micStream) micStream.getTracks().forEach((t) => t.stop());
     micStream = stream;
     micSource = ctx.createMediaStreamSource(stream);
-    micSource.connect(txNode);
-    micSource.connect(micAnalyser);
+    if (!micGain) {
+      micGain = ctx.createGain();
+      micGain.connect(txNode);
+      micGain.connect(micAnalyser);
+    }
+    micGain.gain.value = micGainValue();
+    micSource.connect(micGain);
     showMicError(false);
     return true;
   }
@@ -1017,6 +1171,7 @@
         rxNode.connect(gain);
         rxBufferMs = null;
         configureRx();
+        applyToneFilter(await loadMicPrefs());
         // Nicht auf resume() warten: ohne Nutzeraktion bleibt es ggf. offen,
         // bis der erste Klick/Tastendruck den Ton freigibt (unlockAudio).
         ctx.resume().catch(() => {});
@@ -1037,7 +1192,6 @@
   }
 
   function ensureMic() {
-    if (txNode && micStream) return Promise.resolve(true);
     if (!micAvailable()) {
       showMicError(true);
       return Promise.resolve(false);
@@ -1047,6 +1201,12 @@
       try {
         await startAudio();
         if (!audioStarted) return false;
+        const prefs = await loadMicPrefs();
+        applyToneFilter(prefs);
+        if (txNode && micStream && (!window.FMNW_AUDIO || micFlagsSame(prefs, micPrefs))) {
+          micPrefs = prefs;
+          return true;
+        }
         await openMic(lsGet(LS_MIC));
         refreshDevices();
         return true;
@@ -1067,8 +1227,15 @@
     }
     window.addEventListener('storage', (ev) => {
       if (ev.key === 'fmnw-vol' && gain && ctx) gain.gain.setTargetAtTime(rxGain(), ctx.currentTime, 0.02);
+      if (ev.key === 'fmnw-mic-vol' && micGain && ctx) micGain.gain.setTargetAtTime(micGainValue(), ctx.currentTime, 0.02);
       if (ev.key === LS_SPK && audioStarted) applySink(lsGet(LS_SPK));
       if (ev.key === LS_MIC && micStream) openMic(lsGet(LS_MIC)).catch(() => showMicError(true));
+      if (window.FMNW_AUDIO && micStream && (ev.key === 'fmnw-echo' || ev.key === 'fmnw-ns' || ev.key === 'fmnw-agc')) {
+        openMic(lsGet(LS_MIC)).catch(() => showMicError(true));
+      }
+      if (window.FMNW_AUDIO && (ev.key === 'fmnw-hp' || ev.key === 'fmnw-lp')) {
+        loadMicPrefs().then((prefs) => { micPrefs = prefs; applyToneFilter(prefs); }).catch(() => {});
+      }
       if (ev.key === LS_RC_SENS && rc) rc.setStepsPerTg(Number(lsGet(LS_RC_SENS) || '30'));
     });
     refreshDevices();
@@ -1249,6 +1416,7 @@
     $('k-next').addEventListener('click', () => send({ cmd: 'tg_step', dir: 1 }));
     $('k-scan').addEventListener('click', () =>
       send({ cmd: 'scan', enabled: !(st && st.scan && st.scan.enabled) }));
+    setupVolDialog();
     $('k-enter').addEventListener('click', openTgDialog);
     $('eye').addEventListener('click', () => { clearTimeout(hoverOpenT); openStations(false); });
     setupEyeHover();
@@ -1280,6 +1448,61 @@
 
   }
 
+  function readVolPct(key, fallback) {
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved !== null && saved !== '' && Number.isFinite(Number(saved))) {
+        return Math.max(0, Math.min(200, Number(saved)));
+      }
+    } catch (e) { /* ohne Speicher */ }
+    return fallback;
+  }
+
+  function paintVolDialog() {
+    const rx = $('vol-rx');
+    const mic = $('vol-mic');
+    if (!rx || !mic) return;
+    const rxPct = readVolPct('fmnw-vol', 70);
+    const micPct = readVolPct('fmnw-mic-vol', 100);
+    rx.value = String(rxPct);
+    mic.value = String(micPct);
+    $('vol-rx-out').textContent = rxPct + ' %';
+    $('vol-mic-out').textContent = micPct + ' %';
+  }
+
+  function applyVolSlider(kind, raw) {
+    const pct = Math.max(0, Math.min(200, Number(raw)));
+    const key = kind === 'mic' ? 'fmnw-mic-vol' : 'fmnw-vol';
+    try { localStorage.setItem(key, String(pct)); } catch (e) { /* ohne Speicher */ }
+    if (kind === 'mic') {
+      if (micGain && ctx) micGain.gain.setTargetAtTime(micGainValue(), ctx.currentTime, 0.02);
+      if ($('vol-mic-out')) $('vol-mic-out').textContent = pct + ' %';
+    } else {
+      if (gain && ctx) gain.gain.setTargetAtTime(rxGain(), ctx.currentTime, 0.02);
+      if ($('vol-rx-out')) $('vol-rx-out').textContent = pct + ' %';
+    }
+  }
+
+  function setupVolDialog() {
+    const btn = $('k-vol');
+    const dlg = $('vol-dialog');
+    if (!btn || !dlg) return;
+    btn.addEventListener('click', () => {
+      paintVolDialog();
+      if (typeof dlg.showModal === 'function') dlg.showModal();
+      else dlg.setAttribute('open', '');
+      // Mikrofon nur für die Pegelanzeige, gesendet wird dabei nichts.
+      ensureMic();
+    });
+    $('vol-close').addEventListener('click', () => dlg.close());
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+    $('vol-rx').addEventListener('input', () => applyVolSlider('rx', $('vol-rx').value));
+    $('vol-mic').addEventListener('input', () => applyVolSlider('mic', $('vol-mic').value));
+    window.addEventListener('storage', (ev) => {
+      if (dlg.open && (ev.key === 'fmnw-vol' || ev.key === 'fmnw-mic-vol')) paintVolDialog();
+    });
+  }
+
   function savedVol() {
     try {
       const saved = localStorage.getItem('fmnw-vol');
@@ -1289,6 +1512,16 @@
   }
 
   function rxGain() { return rxMutes.size ? 0 : savedVol() / 100; }
+
+  function savedMicVol() {
+    try {
+      const saved = localStorage.getItem('fmnw-mic-vol');
+      if (saved !== null && saved !== '' && Number.isFinite(Number(saved))) return Number(saved);
+    } catch (e) { /* ohne Speicher */ }
+    return 100;
+  }
+
+  function micGainValue() { return savedMicVol() / 100; }
 
   // --- Ton-Freigabe ohne Overlay --------------------------------------------
   // Browser lassen Ton oft erst nach einer Nutzeraktion zu. Die erste Aktion
@@ -1313,15 +1546,17 @@
 
   // --- Layout --------------------------------------------------------------
   function setupLayout() {
-    // Am PC (zwei Spalten) ist „Zuletzt gehört“ immer aufgeklappt.
+    // Mobil zuerst eingeklappt, am PC aufgeklappt. Alle Listen bleiben einklappbar.
     const mq = window.matchMedia ? window.matchMedia('(min-width: 760px)') : null;
-    const lh = $('lh');
-    const apply = () => { if (mq && mq.matches) lh.open = true; };
+    const lists = ['hist', 'active-card', 'lh', 'mon', 'buddy-card'].map((id) => $(id)).filter((el) => el && el.tagName === 'DETAILS');
+    const apply = () => {
+      const open = !!(mq && mq.matches);
+      for (const list of lists) list.open = open;
+    };
     if (mq) {
       if (typeof mq.addEventListener === 'function') mq.addEventListener('change', apply);
       else if (typeof mq.addListener === 'function') mq.addListener(apply);
     }
-    lh.addEventListener('toggle', apply);
     apply();
     // Hinweise per Tippen schließen
     $('notice').addEventListener('click', () => $('notice').classList.add('hidden'));
@@ -1400,7 +1635,20 @@
   setupBuddyBar();
   $('hist-list').addEventListener('click', (e) => {
     const b = e.target.closest('.h-buddy');
-    if (b) toggleBuddy(b.dataset.call);
+    if (b) stepBuddy(b.dataset.call);
+  });
+  $('lastheard').addEventListener('click', (e) => {
+    const b = e.target.closest('.h-buddy');
+    if (b) stepBuddy(b.dataset.call);
+  });
+  $('buddy-items').addEventListener('click', (e) => {
+    const star = e.target.closest('.buddy-star');
+    if (star && star.dataset.call) {
+      send({ cmd: 'buddy_switch', call: star.dataset.call, on: !buddySwitchOf(star.dataset.call) });
+      return;
+    }
+    const b = e.target.closest('.buddy-rm');
+    if (b && b.dataset.call) send({ cmd: 'buddy_remove', call: b.dataset.call });
   });
   setupAudioUnlock();
   setupDevices();

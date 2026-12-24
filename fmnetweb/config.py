@@ -49,12 +49,27 @@ class Config:
     default_tg: int = 262
     monitor_tgs: List[int] = field(default_factory=lambda: [262])
     favorite_tgs: List[int] = field(default_factory=lambda: [262, 20])
+    # Favoriten mit Haken „Sofort“: bei Aktivität selbst dorthin wechseln
+    favorite_switch_tgs: List[int] = field(default_factory=list)
     buddies: List[str] = field(default_factory=list)  # Rufzeichen; Hinweis, wenn sie sprechen
+    # Buddys mit zwei Sternen: bei Aktivität selbst auf deren TG wechseln
+    buddy_switch: List[str] = field(default_factory=list)
     scan_hold_s: int = 20
     scan_net: bool = False  # Suchlauf über das ganze Netz statt nur die Monitor-TGs
     sstv_capture: bool = False  # Rohmitschnitt des SSTV-Empfangs (nur per Konfigdatei)
+    # Automatisch auf SSTV-TGs wechseln, solange die Funkseite in einem Browser offen ist
+    sstv_auto_rx: bool = True
+    # Dasselbe, wenn kein Browser verbunden ist und nur der Linux-PC läuft
+    sstv_auto_rx_closed: bool = True
+    # Pause nach der eigenen letzten Sendung, bevor SSTV, Buddy oder Favorit umschalten
+    idle_s: int = 120
+    # Zweites, nur empfangendes Rufzeichen für SSTV im Hintergrund. Leer = aus.
+    sstv_rx_callsign: str = ""
+    sstv_rx_auth_key: str = ""
     max_tx_s: int = 180
     rx_buffer_ms: int = 120
+    # Sende-Bitrate von SvxLink in bit/s. Fehlt der Wert, gilt 64000.
+    opus_bitrate: int = 64000
     locator: str = ""
     lat: str = ""
     lon: str = ""
@@ -70,6 +85,11 @@ class Config:
     web_port: int = 443
     ca_port: int = 80
     web_password_hash: str = ""
+    # TCP-Audio-API für andere Software im Netz. Vorgabe aus.
+    api_enabled: bool = False
+    api_port: int = 4242
+    # Wenn gesetzt und ein Web-Passwort existiert, verlangt die API dasselbe Passwort
+    api_require_password: bool = False
     # Rufzeichen bei der Update-Prüfung an df6ax.de mitsenden (update.sh liest es)
     update_send_callsign: bool = True
     # Server des FM-Funknetzes (Experten)
@@ -137,6 +157,9 @@ def _from_file(raw: Dict[str, Any], path: Path) -> Config:
         log.warning("Konfiguration %s: %d überwachte Talkgroups, erlaubt sind %d – "
                     "die ersten %d bleiben.", path, len(mon), MONITOR_TGS_MAX, MONITOR_TGS_MAX)
         data["monitor_tgs"] = mon[:MONITOR_TGS_MAX]
+    # Alte Datei ohne den zweiten Schalter: die bisherige Wahl gilt für beide Fälle.
+    if "sstv_auto_rx_closed" not in raw and "sstv_auto_rx" in raw:
+        data["sstv_auto_rx_closed"] = raw["sstv_auto_rx"]
     defaults = Config()
     for _ in range(len(_FIELDS) + 1):
         try:
@@ -198,6 +221,16 @@ def _to_int(value: Any, lo: int, hi: int, label: str) -> int:
         raise ValueError("%s muss eine ganze Zahl sein." % label)
     if not lo <= n <= hi:
         raise ValueError("%s muss zwischen %d und %d liegen." % (label, lo, hi))
+    return n
+
+
+OPUS_BITRATES = (20000, 32000, 48000, 64000)
+
+
+def _to_opus_bitrate(value: Any) -> int:
+    n = _to_int(value, 20000, 64000, "Sende-Bitrate")
+    if n not in OPUS_BITRATES:
+        raise ValueError("Sende-Bitrate muss 20000, 32000, 48000 oder 64000 sein.")
     return n
 
 
@@ -432,14 +465,24 @@ def _build(data: Dict[str, Any], password_hash: str,
     run("default_tg", lambda v: _to_int(v, 1, _TG_MAX, "Standard-Talkgroup"))
     run("monitor_tgs", _to_monitor_tgs)
     run("favorite_tgs", lambda v: _to_tg_list(v, "Favoriten"))
+    run("favorite_switch_tgs", lambda v: _to_tg_list(v, "Sofort-Favoriten"))
     run("buddies", _to_call_list)
+    run("buddy_switch", _to_call_list)
     run("scan_hold_s", lambda v: _to_int(v, 3, 600, "Scan-Haltezeit"))
     run("scan_net", _truthy)
     run("sstv_capture", _truthy)
+    run("sstv_auto_rx", _truthy)
+    run("sstv_auto_rx_closed", _truthy)
+    run("idle_s", lambda v: _to_int(v, 0, 3600, "Wartezeit"))
+    run("sstv_rx_auth_key", lambda v: _to_str(v, 256, "SSTV-Auth-Key"))
     run("max_tx_s", lambda v: _to_int(v, 10, 600, "Maximale Sendedauer"))
     run("rx_buffer_ms", lambda v: _to_int(v, 40, 500, "Empfangspuffer"))
+    run("opus_bitrate", _to_opus_bitrate)
     run("web_port", lambda v: _to_int(v, 1, 65535, "Web-Port"))
     run("ca_port", lambda v: _to_int(v, 1, 65535, "Zertifikats-Port"))
+    run("api_enabled", _truthy)
+    run("api_port", lambda v: _to_int(v, 1, 65535, "API-Port"))
+    run("api_require_password", _truthy)
     run("auth_key", lambda v: _to_str(v, 256, "Auth-Key"))
     run("locator", _to_locator)
     run("lat", lambda v: _to_coord(v, 90, "Breitengrad"))
@@ -469,6 +512,17 @@ def _build(data: Dict[str, Any], password_hash: str,
         except ValueError as exc:
             errors["callsign"] = str(exc)
 
+    try:
+        rx_cs = _to_str(get("sstv_rx_callsign"), 64, "SSTV-Rufzeichen")
+        if rx_cs and not _CALLSIGN_RE.match(rx_cs):
+            raise ValueError("Ungültiges SSTV-Rufzeichen (z. B. DL1ABC-S).")
+        if rx_cs and vals.get("callsign") and rx_cs == vals.get("callsign"):
+            raise ValueError("Das SSTV-Rufzeichen muss ein anderes sein als das Funk-Rufzeichen.")
+        vals["sstv_rx_callsign"] = rx_cs
+    except ValueError as exc:
+        errors["sstv_rx_callsign"] = str(exc)
+        vals["sstv_rx_callsign"] = ""
+
     pos_errors = {"lat", "lon", "locator"} & set(errors)
     if not pos_errors:
         if vals["lat"] and not vals["lon"]:
@@ -490,9 +544,20 @@ def _build(data: Dict[str, Any], password_hash: str,
     if ("web_port" not in errors and "ca_port" not in errors
             and vals["web_port"] == vals["ca_port"]):
         errors["web_port"] = "Web-Port und Zertifikats-Port müssen verschieden sein."
+    if ("api_port" not in errors and "web_port" not in errors
+            and vals["api_port"] == vals["web_port"]):
+        errors["api_port"] = "API-Port und Web-Port müssen verschieden sein."
+    if ("api_port" not in errors and "ca_port" not in errors
+            and vals["api_port"] == vals["ca_port"]):
+        errors["api_port"] = "API-Port und Zertifikats-Port müssen verschieden sein."
 
     if errors:
         return None, errors
+    # Wechsel-Listen sind Teilmengen: entfernte Buddys und Favoriten fallen mit heraus.
+    favs = set(vals["favorite_tgs"])
+    vals["favorite_switch_tgs"] = [t for t in vals["favorite_switch_tgs"] if t in favs]
+    buddies = set(vals["buddies"])
+    vals["buddy_switch"] = [c for c in vals["buddy_switch"] if c in buddies]
     vals["web_password_hash"] = password_hash
     return Config(**vals), {}
 
@@ -553,7 +618,7 @@ def merge_form(cfg: Config, data: Dict[str, Any]) -> Tuple[Optional[Config], Dic
     for key, value in data.items():
         if key not in _FIELDS or key == "web_password_hash":
             continue
-        if key == "auth_key" and (value is None or str(value).strip() == ""):
+        if key in ("auth_key", "sstv_rx_auth_key") and (value is None or str(value).strip() == ""):
             continue
         merged[key] = value
     _drop_stale_derived(cfg, merged)
@@ -610,7 +675,9 @@ def check_password(pw: str, h: str) -> bool:
 def public_dict(cfg: Config) -> Dict[str, Any]:
     d = dataclasses.asdict(cfg)
     d.pop("auth_key", None)
+    d.pop("sstv_rx_auth_key", None)
     d.pop("web_password_hash", None)
     d["auth_key_set"] = bool(cfg.auth_key)
+    d["sstv_rx_auth_key_set"] = bool(cfg.sstv_rx_auth_key)
     d["web_password_set"] = bool(cfg.web_password_hash)
     return d

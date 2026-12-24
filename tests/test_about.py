@@ -115,8 +115,9 @@ def test_main_page_footer():
     page = (ROOT / "fmnetweb/static/index.html").read_text(encoding="utf-8")
     assert 'id="foot-ver"' in page
     assert "DF6AX" in page and "GPL" in page
-    # Versionsnummer steht auch in der Kopfzeile, direkt vor den Flaggen
-    assert re.search(r'id="head-ver"[^>]*></span>\s*<span class="lang-switch"', page)
+    # Versionsnummer steht in der Kopfzeile; die Sprache wird in den Einstellungen gewählt
+    assert 'id="head-ver"' in page
+    assert 'class="lang-switch"' not in page
 
 
 # --- Quelldateien, Paket, Installer ----------------------------------------
@@ -165,6 +166,19 @@ def test_installer_banner_and_license():
     assert m and m.group(1) == fmnetweb.__version__
     assert "FMNetWeb-Installer $INSTALLER_VERSION – Frank, DF6AX – https://df6ax.de" in script
     assert "GNU General Public License" in script
+    assert "svxlink_has_radio_filters" in script
+    assert "300-5000" in script
+    assert "install_svxlink" in script
+    assert 'grep -Eq "$SVXLINK_FILTER_STRINGS" <<< "$dump"' in script
+    assert "pipefail" in script
+    assert "Systempakete sind vorhanden" in script
+    assert "mehrere Stunden" in script
+    build = (ROOT / "install/build-svxlink.sh").read_text(encoding="utf-8")
+    assert "svxlink-nofilter.patch" in build
+    assert "Bau-Pakete sind vorhanden" in build
+    assert "vorhandenen Baustand weitergebaut" in build
+    assert "restore_source_mtimes" in build
+    assert (ROOT / "install/svxlink-nofilter.patch").is_file()
 
 
 def test_manual_author_and_license_chapter():

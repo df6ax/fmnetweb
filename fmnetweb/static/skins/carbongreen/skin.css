@@ -1,0 +1,30 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 Frank, DF6AX (https://df6ax.de) */
+:root {
+  --skin-bg: #0D1014;
+  --skin-panel: #191D23;
+  --skin-btn: #272D35;
+  --skin-line: #3B444F;
+  --skin-hover: #3B4149;
+  --skin-active: #86F579;
+  --skin-accent: #86F579;
+  --skin-text: #F1F5F9;
+  --skin-muted: #9CA3AF;
+  --skin-on: #0D1014;
+  --skin-band: #06080B;
+  --skin-scale: #13171C;
+  --skin-mark: rgba(134, 245, 121, 0.95);
+  --skin-cross: rgba(134, 245, 121, 0.55);
+  --skin-glow: rgba(134, 245, 121, 0.18);
+  --skin-fade: rgba(13, 16, 20, 0.94);
+  --skin-tick: rgba(156, 163, 175, 0.55);
+  --skin-tick-label: #C2C8D0;
+  --skin-tick-cur: #F1F5F9;
+  --skin-base: rgba(156, 163, 175, 0.28);
+  --skin-grad0: rgba(134, 245, 121, 0.55);
+  --skin-grad1: rgba(134, 245, 121, 0.28);
+  --skin-grad2: rgba(25, 29, 35, 0.08);
+  --skin-spectrum: rgba(241, 245, 249, 0.92);
+  --st-here-bg: var(--skin-accent);
+  --st-here-fg: var(--skin-bg);
+}

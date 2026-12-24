@@ -7,10 +7,10 @@
   const form = $('form');
 
   const TEXT = ['port', 'callsign', 'default_tg', 'monitor_tgs', 'favorite_tgs', 'buddies',
-    'scan_hold_s', 'max_tx_s', 'rx_buffer_ms', 'lat', 'lon', 'locator', 'qth',
+    'scan_hold_s', 'max_tx_s', 'rx_buffer_ms', 'idle_s', 'lat', 'lon', 'locator', 'qth',
     'sysop', 'website', 'aprs_callsign', 'aprs_interval_min', 'aprs_comment',
     'aprs_symbol', 'aprs_server', 'web_port', 'ca_port',
-    'live_server', 'dashboard_url'];
+    'live_server', 'dashboard_url', 'api_port'];
   // Fehlerschlüssel des Dienstes -> Eingabefeld
   const FIELD_OF = { servers: 'server1' };
 
@@ -137,7 +137,8 @@
   // Zuletzt geladene (vom Dienst normalisierte) Einstellungen
   let current = null;
   // Änderungen hieran führen zur Neuanmeldung am Reflektor (wie in app.py)
-  const REFLECTOR_KEYS = ['servers', 'port', 'callsign', 'default_tg', 'monitor_tgs'];
+  const REFLECTOR_KEYS = ['servers', 'port', 'callsign', 'default_tg', 'monitor_tgs',
+    'opus_bitrate'];
   // Stationsinfos: SvxLink übernimmt sie mit einem kurzen Neustart
   const INFO_KEYS = ['locator', 'lat', 'lon', 'qth', 'sysop', 'website'];
 
@@ -158,6 +159,11 @@
       $('server2').value = servers.slice(1).join(', ');
       for (const k of TEXT) $(k).value = listText(data[k]);
       $('aprs_enabled').checked = !!data.aprs_enabled;
+      $('sstv_auto_rx').checked = data.sstv_auto_rx !== false;
+      $('sstv_auto_rx_closed').checked = data.sstv_auto_rx_closed !== false;
+      $('api_enabled').checked = !!data.api_enabled;
+      $('api_require_password').checked = !!data.api_require_password;
+      $('opus_bitrate').value = String(data.opus_bitrate || 64000);
       updateAprsPlaceholder();
       showAprsStatus(data.aprs_status);
       $('auth_key').value = '';
@@ -189,6 +195,11 @@
     data.servers = [$('server1').value.trim(), $('server2').value.trim()].filter((s) => s);
     for (const k of TEXT) data[k] = $(k).value.trim();
     data.aprs_enabled = $('aprs_enabled').checked;
+    data.sstv_auto_rx = $('sstv_auto_rx').checked;
+    data.sstv_auto_rx_closed = $('sstv_auto_rx_closed').checked;
+    data.api_enabled = $('api_enabled').checked;
+    data.api_require_password = $('api_require_password').checked;
+    data.opus_bitrate = $('opus_bitrate').value;
     const key = $('auth_key').value;
     if (key.trim()) data.auth_key = key;
     if ($('web_password_clear').checked) data.web_password_clear = true;

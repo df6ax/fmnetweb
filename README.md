@@ -4,7 +4,7 @@ FMNetWeb bringt das [FM-Funknetz](https://fm-funknetz.de) in den Browser: Am Han
 
 **Einmal installieren, mit allen Geräten nutzen:** Eine einzige Installation genügt. Handy, Tablet und PC öffnen im Heimnetz dieselbe Adresse und sind gleichzeitig verbunden.
 
-Die Verbindung zum Funknetz hält das unveränderte [SvxLink](https://github.com/sm0svx/svxlink) 24.02. FMNetWeb startet es und ist die Bedienoberfläche dazu.
+Die Verbindung zum Funknetz hält [SvxLink](https://github.com/sm0svx/svxlink) 24.02. Für den Browser-Ton sind die festen Sprachfilter entfernt. FMNetWeb startet es und ist die Bedienoberfläche dazu.
 
 ![Hauptseite am PC: links Display mit TG 262, Historie, TG-Tasten und SENDEN, rechts Scanner, „Jetzt aktiv“, Buddy-Hinweis und „Zuletzt gehört“](docs/img/fmnetweb-pc-funk.png)
 
@@ -49,7 +49,7 @@ wget https://df6ax.de/fmnetweb/install.sh
 sudo bash install.sh
 ```
 
-Der Installer fragt nach Rufzeichen und Reflektor-Passwort, baut SvxLink aus dem Originalcode und richtet den Dienst ein. Auf einem Raspberry Pi dauert das beim ersten Mal etwa 20 bis 40 Minuten. Am Ende zeigt er die Adresse der Oberfläche an.
+Der Installer fragt nach Rufzeichen und Reflektor-Passwort, baut SvxLink aus dem Originalcode und richtet den Dienst ein. Auf einem Raspberry Pi 3, 4 oder 5 dauert das beim ersten Mal etwa 20 bis 40 Minuten, auf einem kleinen Pi mit wenig Arbeitsspeicher auch mehrere Stunden. Am Ende zeigt er die Adresse der Oberfläche an.
 
 > **Wichtig:** Die Oberfläche ist zunächst ohne Passwort erreichbar. Wer sie in deinem Netz öffnen kann, kann unter deinem Rufzeichen senden. Nutzen auch andere dein Netz, setze in den Einstellungen ein Web-Passwort.
 
@@ -57,7 +57,7 @@ Zum Testen bitte TG 9990 (Echotest) oder TG 20 (Test Area) benutzen, nicht TG 26
 
 ## Anleitung
 
-Einrichtung, Bedienung, Fehlerbehebung und Updates stehen in der **[Anleitung](ANLEITUNG.md)** ([PDF](docs/anleitung.pdf)).
+Einrichtung, Bedienung, Fehlerbehebung und Updates stehen in der **[Anleitung](ANLEITUNG.md)** ([PDF](docs/anleitung.pdf)). Die TCP-Schnittstelle für TG und Audiostream ist in **[docs/AUDIO-API.md](docs/AUDIO-API.md)** beschrieben.
 
 **Datenschutz:** Bei der täglichen Update-Prüfung überträgt FMNetWeb die Softwareversion, eine anonyme Geräte-ID und das Rufzeichen an df6ax.de. Das Rufzeichen lässt sich in den Einstellungen abschalten.
 

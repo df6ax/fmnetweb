@@ -46,7 +46,10 @@ UPDATE_UNITS=(fmnetweb-update-check.service fmnetweb-update-check.timer
               fmnetweb-update-check.path fmnetweb-update-install.service
               fmnetweb-update-install.path fmnetweb-update-rearm.service)
 UPDATE_ENABLE=(fmnetweb-update-check.service fmnetweb-update-check.timer
-               fmnetweb-update-check.path fmnetweb-update-install.path)
+               fmnetweb-update-check.path fmnetweb-update-install.path
+               fmnetweb-network.path fmnetweb-power.path)
+NETWORK_UNITS=(fmnetweb-network.service fmnetweb-network.path)
+POWER_UNITS=(fmnetweb-power.service fmnetweb-power.path)
 TMPFILES_CONF=/etc/tmpfiles.d/fmnetweb.conf
 UPDATE_LOG=/var/log/fmnetweb-update.log
 RUN_DIR=/run/fmnetweb
@@ -256,19 +259,19 @@ uninstall() {
     fi
     info "Dienst und Update-Prüfung stoppen und entfernen"
     local u
-    for u in "${UPDATE_UNITS[@]}"; do
+    for u in "${UPDATE_UNITS[@]}" "${NETWORK_UNITS[@]}" "${POWER_UNITS[@]}"; do
         systemctl disable --now "$u" >/dev/null 2>&1 || true
     done
     systemctl disable --now "$SVC" >/dev/null 2>&1 || true
     rm -f "$SERVICE_FILE"
-    for u in "${UPDATE_UNITS[@]}"; do
+    for u in "${UPDATE_UNITS[@]}" "${NETWORK_UNITS[@]}" "${POWER_UNITS[@]}"; do
         rm -f "${UNIT_DIR:?}/$u"
         rm -rf "${UNIT_DIR:?}/$u.d"
     done
     rm -f "$TMPFILES_CONF" "$UPDATE_LOG" "$UPDATE_LOG.tmp"
     rm -rf "$RUN_DIR"
     systemctl daemon-reload || true
-    systemctl reset-failed "$SVC" "${UPDATE_UNITS[@]}" >/dev/null 2>&1 || true
+    systemctl reset-failed "$SVC" "${UPDATE_UNITS[@]}" "${NETWORK_UNITS[@]}" "${POWER_UNITS[@]}" >/dev/null 2>&1 || true
     info "Dateien löschen: $APP_DIR $ETC_DIR $DATA_DIR"
     rm -rf "$APP_DIR" "$ETC_DIR" "$DATA_DIR"
     if getent passwd "$SVC_USER" >/dev/null; then
@@ -283,11 +286,23 @@ uninstall() {
 
 # --- Installation ------------------------------------------------------------
 
+packages_installed() {
+    local pkg status
+    for pkg in "$@"; do
+        status="$(dpkg-query -W -f='${db:Status-Abbrev}' "$pkg" 2>/dev/null || true)"
+        [[ $status == ii* ]] || return 1
+    done
+}
+
 install_packages() {
-    info "Systempakete installieren: ${APT_PACKAGES[*]}"
     export DEBIAN_FRONTEND=noninteractive
-    apt-get -o DPkg::Lock::Timeout=600 update -q || die "apt-get update fehlgeschlagen. Internetverbindung prüfen."
-    apt-get -o DPkg::Lock::Timeout=600 install -y -q "${APT_PACKAGES[@]}" || die "Systempakete konnten nicht installiert werden."
+    if packages_installed "${APT_PACKAGES[@]}"; then
+        info "Systempakete sind vorhanden"
+    else
+        info "Systempakete installieren: ${APT_PACKAGES[*]}"
+        apt-get -o DPkg::Lock::Timeout=600 update -q || die "apt-get update fehlgeschlagen. Internetverbindung prüfen."
+        apt-get -o DPkg::Lock::Timeout=600 install -y -q "${APT_PACKAGES[@]}" || die "Systempakete konnten nicht installiert werden."
+    fi
     python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' \
         || die "Python 3.9 oder neuer wird benötigt (gefunden: $(python3 -V 2>&1))."
 }
@@ -383,6 +398,15 @@ create_user_and_dirs() {
         fi
     fi
     secure_dir "$DATA_DIR" 750 "$SVC_USER" "$SVC_USER"
+    # Ohne gespeicherten Skin startet eine neue Installation mit Standard.
+    local skin="$DATA_DIR/skin.json"
+    no_symlink "$skin"
+    if [ ! -e "$skin" ]; then
+        printf '%s\n' '{' '  "id": "standard"' '}' > "$TMP/skin.json"
+        install -o "$SVC_USER" -g "$SVC_USER" -m 640 "$TMP/skin.json" "$skin"
+    elif [ ! -f "$skin" ]; then
+        die "$skin ist keine normale Datei."
+    fi
 }
 
 install_venv() {
@@ -424,15 +448,47 @@ stage_app() {
 
 # SvxLink hält die Verbindung zum FM-Funknetz (FMNetWeb ist nur die Oberfläche).
 # Die Distributionen liefern zu alte Versionen ohne Talkgroups/NodeInfo, darum
-# wird das originale SvxLink in der Version SVXLINK_TAG aus dem Quellcode gebaut.
+# wird SvxLink in der Version SVXLINK_TAG aus dem Quellcode gebaut.
+# Die festen Sprachfilter bei 300 Hz und um 5 kHz entfallen dabei.
+# Ein Update baut SvxLink neu und ersetzt die installierte Datei, solange
+# diese Filter noch in der Programmdatei stehen.
 SVXLINK_TAG=24.02
+SVXLINK_BIN=/usr/bin/svxlink
+SVXLINK_FILTER_STRINGS='300-5000|300-3500|HpCh12/-0.05/300|LpCh9/-0.05/5000|LpCh9/-0.05/5500'
+SVXLINK_BUILD_TIME='auf einem Raspberry Pi 3, 4 oder 5 ca. 20–40 Minuten, auf einem kleinen Pi auch mehrere Stunden'
+
+svxlink_has_radio_filters() {
+    local bin=$1 dump
+    [ -x "$bin" ] || return 0
+    dump="$(strings "$bin" 2>/dev/null)" || return 0
+    # Here-String, kein Pipe: install.sh läuft mit pipefail, und grep -q
+    # beendet sich beim ersten Treffer.
+    grep -Eq "$SVXLINK_FILTER_STRINGS" <<< "$dump"
+}
+
+svxlink_is_current() {
+    local bin=$1 dump
+    [ -x "$bin" ] || return 1
+    dump="$(strings "$bin" 2>/dev/null)" || return 1
+    grep -Fq "@$SVXLINK_TAG " <<< "$dump" || return 1
+    ! svxlink_has_radio_filters "$bin"
+}
+
 install_svxlink() {
-    if command -v svxlink >/dev/null 2>&1         && strings "$(command -v svxlink)" 2>/dev/null | grep -q "@$SVXLINK_TAG "; then
-        info "SvxLink $SVXLINK_TAG ist vorhanden"
+    if svxlink_is_current "$SVXLINK_BIN"; then
+        info "SvxLink $SVXLINK_TAG ohne die alten Sprachfilter ist vorhanden"
         return 0
     fi
-    info "SvxLink $SVXLINK_TAG aus dem Originalcode bauen (auf einem Raspberry Pi ca. 20–40 Minuten)"
-    bash "$APP_DIR/app.new/install/build-svxlink.sh" "$SVXLINK_TAG"         || die "SvxLink konnte nicht gebaut werden (Protokoll: /var/log/fmnetweb-svxlink-build.log)."
+    if [ -x "$SVXLINK_BIN" ] && svxlink_has_radio_filters "$SVXLINK_BIN"; then
+        info "SvxLink $SVXLINK_TAG wird neu gebaut und ersetzt, die festen Sprachfilter entfallen ($SVXLINK_BUILD_TIME)"
+    else
+        info "SvxLink $SVXLINK_TAG aus dem Quellcode bauen ($SVXLINK_BUILD_TIME)"
+    fi
+    bash "$APP_DIR/app.new/install/build-svxlink.sh" "$SVXLINK_TAG" \
+        || die "SvxLink konnte nicht gebaut werden (Protokoll: /var/log/fmnetweb-svxlink-build.log)."
+    hash -r 2>/dev/null || true
+    svxlink_is_current "$SVXLINK_BIN" \
+        || die "SvxLink wurde gebaut, ist aber nicht die Fassung ohne die alten Sprachfilter (Protokoll: /var/log/fmnetweb-svxlink-build.log)."
 }
 
 make_certs() {
@@ -636,16 +692,19 @@ install_update_tools() {
     fail_point nach_start
     install_file "$APP_DIR/app/install/update.sh" "$APP_DIR/update.sh" 755
     local u
-    for u in "${UPDATE_UNITS[@]}"; do
+    for u in "${UPDATE_UNITS[@]}" "${NETWORK_UNITS[@]}" "${POWER_UNITS[@]}"; do
         install_file "$APP_DIR/app/install/$u" "$UNIT_DIR/$u" 644
     done
+    chmod 755 "$APP_DIR/app/install/fmnetweb-network.py"
+    chmod 755 "$APP_DIR/app/install/fmnetweb-power.py"
     install_file "$APP_DIR/app/install/fmnetweb-tmpfiles.conf" "$TMPFILES_CONF" 644
     systemd-tmpfiles --create "$TMPFILES_CONF" >/dev/null 2>&1 || install -d -m 755 "$RUN_DIR"
     systemctl daemon-reload
     systemctl enable "${UPDATE_ENABLE[@]}" >/dev/null 2>&1 \
         || warn "Update-Prüfung konnte nicht aktiviert werden."
     systemctl restart fmnetweb-update-check.timer fmnetweb-update-check.path \
-        fmnetweb-update-install.path || warn "Update-Units konnten nicht gestartet werden."
+        fmnetweb-update-install.path fmnetweb-network.path fmnetweb-power.path \
+        || warn "Update-Units konnten nicht gestartet werden."
     if [ -z "${FMNW_LOCAL_PACKAGE:-}" ]; then
         # Erste Prüfung gleich im Hintergrund (beim Update per Knopf nicht nötig)
         systemctl start --no-block fmnetweb-update-check.service >/dev/null 2>&1 || true
@@ -653,9 +712,10 @@ install_update_tools() {
 }
 
 finish() {
-    local host ip web_suffix=""
+    local host ip web_suffix="" ips
     host="$(short_host)"
-    ip="$(ipv4_list | head -n1)"
+    mapfile -t ips < <(ipv4_list)
+    ip="${ips[0]:-}"
     [ -n "$ip" ] || ip="<IP>"
     if [ "$WEB_PORT" != "443" ]; then web_suffix=":$WEB_PORT"; fi
     echo
