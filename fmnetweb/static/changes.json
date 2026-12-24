@@ -1,5 +1,24 @@
 [
   {
+    "build": 34, "version": "2.2.0", "date": "2026-12-24",
+    "de": [
+      "Wichtig: Dieses Update baut SvxLink neu. Das dauert je nach Gerät Minuten bis Stunden. Bitte nicht ausschalten, auch wenn die Seite „Keine Rückmeldung“ meldet; so lange läuft die alte Version weiter",
+      "Vollerer Klang: feste Tonfilter entfernt, Hochpass, Tiefpass und Sende-Bitrate einstellbar (von Jörg, DK8DE)",
+      "Auf Wunsch von selbst zu Favoriten („Sofort“) und Buddys (zwei Sterne) wechseln und zurückkehren (von Jörg, DK8DE)",
+      "SSTV-Bilder in einer gemeinsamen Galerie, auf Wunsch auch ohne offenen Browser (von Jörg, DK8DE)",
+      "Acht Carbon-Skins statt Grün, Blau und Orange, dazu Tablet-Ansicht und Lautstärke auf der Funkseite (von Jörg, DK8DE)",
+      "Neu in den Einstellungen: Systemüberwachung, Netzwerk und WLAN, Herunterfahren und Neustart, Audio-API für andere Programme (von Jörg, DK8DE)"
+    ],
+    "en": [
+      "Important: this update rebuilds SvxLink. Depending on the device this takes minutes to hours. Please do not switch it off, even if the page reports “no response”; the old version keeps running meanwhile",
+      "Fuller sound: fixed audio filters removed; high-pass, low-pass and transmit bitrate can be set (by Jörg, DK8DE)",
+      "Optionally switch to favourites (“Auto”) and buddies (two stars) automatically and return afterwards (by Jörg, DK8DE)",
+      "SSTV pictures in one shared gallery, optionally even without an open browser (by Jörg, DK8DE)",
+      "Eight carbon skins instead of green, blue and orange, plus a tablet view and volume control on the radio page (by Jörg, DK8DE)",
+      "New in the settings: system monitor, network and Wi-Fi, shutdown and restart, audio API for other programs (by Jörg, DK8DE)"
+    ]
+  },
+  {
     "build": 33, "version": "2.1.0", "date": "2026-12-23",
     "de": [
       "Das Auge zeigt jetzt auch auf ruhigen TGs, wer dort eingestellt ist (vorher stand dort oft 0)",

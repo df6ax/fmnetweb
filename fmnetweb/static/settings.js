@@ -159,11 +159,11 @@
       $('server2').value = servers.slice(1).join(', ');
       for (const k of TEXT) $(k).value = listText(data[k]);
       $('aprs_enabled').checked = !!data.aprs_enabled;
-      $('sstv_auto_rx').checked = data.sstv_auto_rx !== false;
-      $('sstv_auto_rx_closed').checked = data.sstv_auto_rx_closed !== false;
+      $('sstv_auto_rx').checked = !!data.sstv_auto_rx;
+      $('sstv_auto_rx_closed').checked = !!data.sstv_auto_rx_closed;
       $('api_enabled').checked = !!data.api_enabled;
       $('api_require_password').checked = !!data.api_require_password;
-      $('opus_bitrate').value = String(data.opus_bitrate || 64000);
+      $('opus_bitrate').value = String(data.opus_bitrate || 20000);
       updateAprsPlaceholder();
       showAprsStatus(data.aprs_status);
       $('auth_key').value = '';
@@ -270,7 +270,7 @@
   const UPD_FAST_MS = 2000;
   const UPD_SLOW_MS = 30000;
   const UPD_CHECK_TIMEOUT_MS = 2 * 60 * 1000;
-  const UPD_INSTALL_TIMEOUT_MS = 20 * 60 * 1000;
+  const UPD_INSTALL_TIMEOUT_MS = 8 * 60 * 60 * 1000;  // SvxLink-Neubau auf kleinem Pi
   let busySince = 0;       // seit wann "wird geprüft/installiert" angezeigt wird
   let upd = null;          // letzter Status von /api/update
   let installing = false;  // dieser Browser hat die Installation angestoßen

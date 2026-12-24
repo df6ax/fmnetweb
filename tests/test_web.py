@@ -240,7 +240,8 @@ class FakeStations:
 def base_cfg(**over: Any) -> C.Config:
     cfg = C.Config(callsign="DL1ABC-APP", auth_key="geheim-key", default_tg=262,
                    monitor_tgs=[262, 9990], favorite_tgs=[262, 91, 9990],
-                   web_port=8443, ca_port=8080, web_password_hash=PW_HASH)
+                   web_port=8443, ca_port=8080, web_password_hash=PW_HASH,
+                   sstv_auto_rx=True, sstv_auto_rx_closed=True, api_require_password=False)
     for k, v in over.items():
         setattr(cfg, k, v)
     return cfg
