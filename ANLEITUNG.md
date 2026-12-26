@@ -407,7 +407,7 @@ Installierte Systempakete bleiben erhalten.
 
 Autoren von FMNetWeb sind Frank, DF6AX (Lamspringe) und Jörg, DK8DE. Webseite: https://df6ax.de, Projekt-Download: https://df6ax.de/fmnetweb/
 
-Von Jan stammen die Farb-Skins, die Favoritenverwaltung mit „TG Speicher“, die eigenen TG-Namen, der automatische Wechsel zu Buddys und Favoriten, die Tonfilter, die gemeinsame SSTV-Galerie mit Empfang ohne Browser, die Tablet-Ansicht, die Audio-API sowie Systemüberwachung, Netzwerk und Herunterfahren in den Einstellungen. Vielen Dank!
+Von Jan stammen die Farb-Skins, die Favoritenverwaltung mit „TG Speicher“, die eigenen TG-Namen, der automatische Wechsel zu Buddys und Favoriten, die Tonfilter, die gemeinsame SSTV-Galerie mit Empfang ohne Browser, die Tablet-Ansicht, die Audio-API, Systemüberwachung, Netzwerk und Herunterfahren in den Einstellungen sowie EQ, Noise Gate und Kompressor, die Hardware-Tasten über USB-Seriell, die Tastenkürzel und die Gesprächsaufnahmen. Vielen Dank!
 
 Copyright (C) 2026 Frank, DF6AX (https://df6ax.de)
 

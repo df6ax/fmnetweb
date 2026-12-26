@@ -26,7 +26,9 @@ Die Verbindung zum Funknetz hält [SvxLink](https://github.com/sm0svx/svxlink) 2
 - **SSTV** senden und empfangen: Robot, Martin, Scottie, PD, Pasokon, MP und Schwarzweiß, auf Wunsch mit Kamera und mit gemeinsamer Galerie für alle Geräte
 - **EasyPal (HamDRM):** digitale Bildübertragung. Das Zusammenspiel mit EasyPal und QSSTV ist noch nicht bestätigt
 - **Icom RC-28** als Bedienteil am PC (Chrome, Edge, Opera, Vivaldi)
-- **HW-PTT über Serial** über USB-Seriell-Adapter am PC (Chrome, Edge, Opera, Vivaldi)
+- **Hardware-Tasten** über USB-Seriell-Adapter am PC: PTT, Suchlauf, TG-Sprünge, Stummschalten, Lautstärke, Aufnahme (Chrome, Edge, Opera, Vivaldi)
+- **Gesprächsaufnahmen** der aktuellen TG als MP3: anhören, herunterladen, senden
+- **Sendeton:** Hochpass, Tiefpass, 5-Band-EQ, Noise Gate und Kompressor, Bitrate wählbar
 - **APRS-Positionsmeldung**, standardmäßig aus
 - **Audio-API** (TCP) für andere Programme, standardmäßig aus
 - **Acht Farb-Skins** und Tablet-Ansicht
@@ -85,7 +87,7 @@ Vor Änderungen bitte [`docs/ENTWICKLUNG.md`](docs/ENTWICKLUNG.md) lesen. Wichti
 ## Autoren
 
 - Frank, DF6AX ([df6ax.de](https://df6ax.de))
-- Jörg, DK8DE: Farb-Skins, Favoritenverwaltung und eigene TG-Namen
+- Jörg, DK8DE: Farb-Skins, Favoritenverwaltung und eigene TG-Namen, Tonfilter, EQ und Dynamik, Hardware-Tasten, Gesprächsaufnahmen, SSTV-Galerie, Audio-API
 
 ## Lizenz
 
