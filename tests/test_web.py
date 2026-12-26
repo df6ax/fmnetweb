@@ -606,6 +606,7 @@ async def test_settings_save_applies(env):
     assert env.station.scanner.hold_s == 30
     assert env.station.scanner.monitor_tgs == [262, 91]
     assert env.station.txguard.max_tx_s == 60
+    assert env.station.recordings.max_files == 20
     assert env.station.cfg.default_tg == 91
     await asyncio.sleep(0.15)
     assert env.restarts == []
@@ -1021,7 +1022,7 @@ async def test_settings_get_contains_new_fields_and_aprs_status(env):
     d = await r.json()
     for k in ("lat", "lon", "website", "aprs_enabled", "aprs_callsign",
               "aprs_interval_min", "aprs_comment", "aprs_symbol", "aprs_server",
-              "sstv_auto_rx", "sstv_auto_rx_closed", "idle_s", "api_enabled",
+              "sstv_auto_rx", "sstv_auto_rx_closed", "idle_s", "recordings_max", "api_enabled",
               "api_port", "api_require_password"):
         assert k in d, k
     assert d["aprs_status"] == {"enabled": False, "last_ok_ts": None, "last_error": ""}
@@ -1471,6 +1472,15 @@ async def test_ws_buddy_add_and_remove(env):
     await ws.send_json({"cmd": "buddy_remove", "call": "DL7QQ"})
     st = await recv_json(ws, lambda d: is_state(d) and d["buddies"] == [])
     assert C.load(env.cfg_path).buddies == []
+    await ws.send_json({"cmd": "buddy_add", "call": "DL7QQ", "name": "Hans"})
+    st = await recv_json(ws, lambda d: is_state(d) and d.get("buddy_names", {}).get("DL7QQ") == "Hans")
+    assert st["buddy_names"]["DL7QQ"] == "Hans"
+    await ws.send_json({"cmd": "buddy_name", "call": "DL7QQ", "name": "Hans Meier"})
+    st = await recv_json(ws, lambda d: is_state(d) and d.get("buddy_names", {}).get("DL7QQ") == "Hans Meier")
+    assert C.load(env.cfg_path).buddy_names == {"DL7QQ": "Hans Meier"}
+    await ws.send_json({"cmd": "buddy_remove", "call": "DL7QQ"})
+    st = await recv_json(ws, lambda d: is_state(d) and d["buddies"] == [])
+    assert C.load(env.cfg_path).buddy_names == {}
     await ws.close()
 
 
@@ -1610,11 +1620,45 @@ def test_settings_has_network():
     for ident in ("network", "net-iface", "net-method", "net-address", "net-gateway", "net-dns1", "net-apply", "net-scan", "net-connect", "net-link"):
         assert 'id="%s"' % ident in html
     assert html.index('class="expert"') < html.index('id="network"')
+    assert 'id="save"' not in html
+    assert 'id="serial-info"' in html and 'id="serial-info-dialog"' in html
+    serial = html[html.index('id="serial-ptt"'):html.index('Station (Anzeige im Dashboard)')]
+    assert "Einrasten gilt nur bei PTT" not in serial
+    dialog = html[html.index('id="serial-info-dialog"'):html.index('id="power-dialog"')]
+    assert "Einrasten gilt nur bei PTT" in dialog
+    assert "LED über 1 kΩ" in dialog
+    assert "USB-Seriell-Adapter am PC anschließen" in dialog
+    assert "serial-info-body" in dialog
+    css = (Path(__file__).resolve().parent.parent / "fmnetweb/static/settings_layout.css").read_text(encoding="utf-8")
+    assert "justify-content: center" in css
+    js = (Path(__file__).resolve().parent.parent / "fmnetweb/static/settings.js").read_text(encoding="utf-8")
+    assert "queueSave" in js and "a.back" in js and "blur" in js
+    assert "echotest=1" not in js
+    echo = (Path(__file__).resolve().parent.parent / "fmnetweb/static/settings_echo.js").read_text(encoding="utf-8")
+    assert 'src="/static/settings_echo.js"' in html
+    assert "ECHO_TG = 9990" in echo and "select_tg" in echo
+    assert "st.tg !== ECHO_TG" in echo and "cmd: 'ptt'" in echo
+    assert "location.href" not in echo
     layout = (Path(__file__).resolve().parent.parent / "fmnetweb/static/settings_layout.js").read_text(encoding="utf-8")
-    assert layout.index("getElementById('network')") < layout.index("details.expert")
+    assert layout.index("getElementById('network')") < layout.index("getElementById('sstv-clean')")
+    assert layout.index("getElementById('sstv-clean')") < layout.index("details.expert")
     assert "getElementById('api_port')" in layout
     assert layout.index("getElementById('rc-title')") < layout.index("getElementById('api_port')")
+    assert layout.index("getElementById('serial-title')") < layout.index("getElementById('api_port')")
     assert "right.appendChild(apiCard)" in layout
+    assert html.index('Station (Anzeige im Dashboard)') < html.index('id="web_title"')
+    assert html.index('id="web_title"') < html.index('id="skin_id"') < html.index('id="lang-pick"')
+    assert html.index('id="lang-pick"') < html.index('>APRS<')
+    assert 'id="skin_title"' not in html
+    assert html.count('>Weboberfläche<') == 1
+    for icon in ("list-ico-sys", "list-ico-ref", "list-ico-tg", "list-ico-op", "list-ico-vol",
+                 "list-ico-rc", "list-ico-serial", "list-ico-station", "list-ico-web", "list-ico-aprs",
+                 "list-ico-api", "list-ico-net", "list-ico-wifi", "list-ico-sstv", "list-ico-about",
+                 "list-ico-expert"):
+        assert icon in html
+    assert "list-ico-upd" in layout
+    css = (Path(__file__).resolve().parent.parent / "fmnetweb/static/style.css").read_text(encoding="utf-8")
+    assert ".list-ico-sys" in css and ".list-ico-expert" in css and "background: currentColor" in css
 
 
 def test_settings_has_sstv_cleanup():
@@ -1680,11 +1724,22 @@ def test_index_volume_dialog_has_level_meters():
     assert 'id="vol-rx"' in dialog
     assert 'id="vol-mic"' in dialog
     assert dialog.index('id="vol-mic"') < dialog.index('id="vol-rx-meter"') < dialog.index('id="vol-mic-meter"')
+    assert dialog.index('id="vol-mic-meter"') < dialog.index('id="vol-mic-peak"') < dialog.index('id="vol-eq"') < dialog.index('id="vol-eq-opts"') < dialog.index('id="vol-eq-view"')
+    assert dialog.index('id="vol-eq-view"') < dialog.index('id="vol-gate"') < dialog.index('id="vol-gate-opts"') < dialog.index('id="vol-comp"')
+    assert dialog.index('id="vol-comp"') < dialog.index('id="vol-comp-opts"') < dialog.index('id="vol-comp-out"')
+    assert dialog.index('id="vol-comp-out"') < dialog.index('id="vol-mic-sel"') < dialog.index('id="vol-spk-sel"')
+    assert 'id="vol-gate-db"' in dialog and 'id="vol-gate-ms"' in dialog
+    assert 'id="vol-comp-db"' in dialog and 'id="vol-comp-ratio"' in dialog and 'id="vol-comp-out"' in dialog
+    assert "Noise Gate" in dialog and "Kompressor" in dialog
+    assert "Audioeinstellungen" not in dialog
+    assert "vol-settings" not in dialog
     assert 'aria-label="Empfangspegel"' in dialog
     assert 'aria-label="Mikrofonpegel"' in dialog
     app = (Path(__file__).resolve().parent.parent / "fmnetweb/static/app.js").read_text(encoding="utf-8")
     assert "paintVolMeters()" in app
-    assert "ensureMic();" in app[app.index("function setupVolDialog"):app.index("function savedVol")]
+    assert "ensureMic();" in app[app.index("function openVolDialog"):app.index("function savedVol")]
+    assert "setupVolTx()" in app
+    assert "volEqView.redraw()" in app
 
 
 def test_index_has_sstv_gallery_lightbox():
@@ -1957,14 +2012,26 @@ def test_skin_css_keeps_only_colors():
 
 async def test_audio_processing_defaults_on_and_saved(env):
     html = (Path(__file__).resolve().parent.parent / "fmnetweb/static/settings.html").read_text(encoding="utf-8")
-    for ident in ("mic-echo", "mic-ns", "mic-agc", "audio-shared", "hp-hz", "lp-hz"):
+    for ident in ("mic-echo", "mic-ns", "mic-agc", "audio-shared", "hp-hz", "lp-hz",
+                  "tx-gate", "tx-gate-db", "tx-gate-ms", "tx-comp", "tx-comp-db", "tx-comp-ratio", "tx-comp-out",
+                  "tx-eq", "tx-eq-view"):
         assert 'id="%s"' % ident in html
+    assert 'id="tx-gate" type="checkbox"' in html
+    assert 'id="tx-comp" type="checkbox"' in html
+    assert "/static/tx_dyn.js" in html
+    assert "/static/tx_eq.js" in html
+    assert 'id="tx-eq" type="checkbox"' in html
     assert 'id="mic-echo" type="checkbox" checked' in html
     assert 'id="mic-ns" type="checkbox" checked' in html
     assert 'id="mic-agc" type="checkbox" checked' in html
+    assert html.index('id="mic-sel"') < html.index('id="mic-vol"') < html.index('id="spk-sel"') < html.index('id="vol"') < html.index('id="tx-eq"')
+    css = (Path(__file__).resolve().parent.parent / "fmnetweb/static/settings_layout.css").read_text(encoding="utf-8")
+    assert 'input[type="range"]' in css and "height: 22px" in css
     assert "/static/audio_prefs.js" in html
     index = (Path(__file__).resolve().parent.parent / "fmnetweb/static/index.html").read_text(encoding="utf-8")
     assert index.index("/static/audio_prefs.js") < index.index("/static/app.js")
+    assert index.index("/static/tx_dyn.js") < index.index("/static/app.js")
+    assert index.index("/static/tx_eq.js") < index.index("/static/app.js")
     await env.login()
     r = await env.client.get("/api/audio", headers=env.auth)
     assert r.status == 200
@@ -2072,13 +2139,110 @@ def test_index_keeps_scan_and_sstv_dot():
     assert 'id="k-fav-add"' in html
 
 
+def test_ptt_has_latch_switch():
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "fmnetweb/static"
+    html = (root / "index.html").read_text(encoding="utf-8")
+    app = (root / "app.js").read_text(encoding="utf-8")
+    assert 'id="ptt-mode"' in html
+    assert html.index('id="ptt"') < html.index('id="ptt-mode"')
+    assert "fmnw-ptt-latch" in app and "toggleLatchedPtt" in app
+    assert "syncSerialPttLatch" in app and "serialAnyPttLatch" in app
+    assert "pttLatchMode" in app and "cfg.latch || pttLatchMode" in app
+    assert 'id="k-scan"' in html and 'id="sstv-dot"' in html
+    assert "setupHotkeys" in app and "serialPrevTg" in app
+    assert "key === 'm'" in app and "key === 's'" in app and "key === 't'" in app
+    assert "key === 'f'" in app and "key === 'l'" in app
+    left = app[app.index("if (e.key === 'ArrowLeft')"):app.index("if (e.key === 'ArrowRight')")]
+    right = app[app.index("if (e.key === 'ArrowRight')"):app.index("const key = e.key.length === 1")]
+    assert "serialPrevTg()" in left and "serialNextTg()" in right
+
+
+def test_tablet_lists_stack_toolbar_before_hiding():
+    root = Path(__file__).resolve().parent.parent / "fmnetweb/static"
+    css = (root / "style.css").read_text(encoding="utf-8")
+    js = (root / "list_order.js").read_text(encoding="utf-8")
+    layout = (root / "layout.js").read_text(encoding="utf-8")
+    assert "toolbar-stack" in css and "toolbar-stack" in js
+    assert "host.classList.add('toolbar-stack')" in js
+    assert "btn.scrollWidth > btn.clientWidth + 1" in js
+    assert "syncPlace(true)" in js and "band-zoom" in js
+    assert "captureListScroll" in js and "restoreListScroll(saved)" in js
+    assert "min-width: 150px" in css
+    assert "@container buddy (max-width: 240px)" in css
+    assert '"star led call rm edit"' in css and '"star .   line line line"' in css
+    assert "details.list-tablet::details-content" in css
+    app = (root / "app.js").read_text(encoding="utf-8")
+    assert "sideFixed" in app
+    assert "list-tablet" in app
+    assert ".app.tablet-on .list-tablet > summary" in css
+    assert "toolbar-stack .band-card.band-wide .band-line:has(#scan-src-mon) #band-scan" in css
+    assert "grid-column: 1 / 5" in css
+    assert "max-width: 32px" in css
+    html = (root / "index.html").read_text(encoding="utf-8")
+    assert 'id="k-rec"' in html and 'class="rec-dot"' in html
+    assert html.index('id="k-next"') < html.index('id="k-vol"')
+    assert 'class="list-ico list-ico-vol"' in html
+    assert 'id="st-title"' in html and 'id="tg-close"' in html
+    assert ".st-head" in css and "background: var(--row-own)" in css
+    assert "overflow-y: auto" in css
+    assert "window.innerWidth < 760" not in js
+    assert "const tablet = !!(app && app.classList.contains('tablet-on')" in layout
+    app = (root / "app.js").read_text(encoding="utf-8")
+    assert "const open = tablet || !!(mq && mq.matches);" in app
+    assert "host.classList.contains('tablet-on')" in app
+    html = (root / "index.html").read_text(encoding="utf-8")
+    assert 'id="k-scan"' in html and 'id="sstv-dot"' in html
+
+
+def test_talking_buddy_row_switches_tg():
+    js = (Path(__file__).resolve().parent.parent / "fmnetweb/static/app.js").read_text(encoding="utf-8")
+    start = js.index("$('buddy-items').addEventListener('click'")
+    block = js[start:js.index("setupAudioUnlock();")]
+    assert "buddy-name-btn, .buddy-name-edit" in block
+    js = (Path(__file__).resolve().parent.parent / "fmnetweb/static/app.js").read_text(encoding="utf-8")
+    render = js[js.index("function renderBuddyList()"):js.index("function renderBuddyBar()")]
+    assert "if (openEdit)" in render and "return;" in render
+    assert render.index("if (openEdit)") < render.index("box.textContent = ''")
+    assert "askBuddyRemove(b.dataset.call)" in block
+    assert "buddy_remove" not in block
+    assert "note && !talkTg" in block
+    assert "select_tg" in block
+    html = (Path(__file__).resolve().parent.parent / "fmnetweb/static/index.html").read_text(encoding="utf-8")
+    dialog = html[html.index('id="buddy-rm-dialog"'):html.index('id="tg-dialog"')]
+    assert "Löschen" in dialog and "Abbrechen" in dialog
+    assert 'id="buddy-rm-go"' in dialog and 'id="buddy-rm-cancel"' in dialog
+    assert "st.tg === talkTg" in block
+    assert 'id="k-scan"' in (Path(__file__).resolve().parent.parent / "fmnetweb/static/index.html").read_text(encoding="utf-8")
+
+
+def test_active_monitor_and_buddy_rows_stay_on_top():
+    js = (Path(__file__).resolve().parent.parent / "fmnetweb/static/app.js").read_text(encoding="utf-8")
+    buddy = js[js.index("function renderBuddyList"):js.index("function renderBuddyBar")]
+    assert "if (talks[i]) ordered.push(list[i])" in buddy
+    assert "if (!talks[i]) ordered.push(list[i])" in buddy
+    assert "scrollBox.scrollTop = scrollTop" in buddy
+    mon = js[js.index("function orderMonitorRows"):js.index("function renderLastheard")]
+    assert "monitorTalking(ta)" in mon
+    assert "rank.get(ta)" in mon
+    assert "ul.appendChild(li)" in mon
+    assert "ul.scrollTop = scrollTop" in mon
+    active = js[js.index("case 'active':"):js.index("case 'tglist':")]
+    assert "paintMonitorLeds();" in active
+    assert "renderMonitor();" not in active
+    order = (Path(__file__).resolve().parent.parent / "fmnetweb/static/list_order.js").read_text(encoding="utf-8")
+    assert "captureListScroll" in order and "restoreListScroll(saved)" in order
+    assert 'id="k-scan"' in (Path(__file__).resolve().parent.parent / "fmnetweb/static/index.html").read_text(encoding="utf-8")
+    assert 'id="sstv-dot"' in (Path(__file__).resolve().parent.parent / "fmnetweb/static/index.html").read_text(encoding="utf-8")
+
+
 def test_mic_opens_only_for_ptt():
     """Beim Tonstart darf das Mikrofon nicht geöffnet werden, erst beim Senden oder für die Pegelanzeige."""
     js = (Path(__file__).resolve().parent.parent / "fmnetweb/static/app.js").read_text(encoding="utf-8")
     start = js[js.index("function startAudio"):js.index("function micAvailable")]
     assert "ensureMic()" not in start
     assert "const ok = await ensureMic();" in js
-    assert "ensureMic();" in js[js.index("function setupVolDialog"):js.index("function savedVol")]
+    assert "ensureMic();" in js[js.index("function openVolDialog"):js.index("function savedVol")]
 
 
 def test_skin_layout_names_correct_echo_tg():
@@ -2094,3 +2258,22 @@ def test_favourite_switch_checkbox_in_every_skin():
         assert "ensureSwitchCheckbox(li, tg);" in js, name
         assert "favorite_switch_tgs: list" in js, name
         assert "payload.favorite_switch_tgs = sw" in js, name
+
+
+async def test_recording_delete_requires_confirm(env):
+    await env.login()
+    rec = env.station.recordings
+    assert rec.start(262) is None
+    rec.audio(262, "DL1ABC", b"\x01\x02" * 160)
+    path = rec.stop()
+    assert path is not None
+    name = path.name
+    r = await env.client.post("/api/recordings/delete", headers=env.auth, json={"name": name})
+    assert r.status == 400
+    r = await env.client.get("/api/recordings", headers=env.auth)
+    assert any(it["name"] == name for it in (await r.json())["items"])
+    r = await env.client.post("/api/recordings/delete", headers=env.auth,
+                              json={"name": name, "confirm": True})
+    assert r.status == 200
+    r = await env.client.get("/api/recordings", headers=env.auth)
+    assert (await r.json())["items"] == []

@@ -161,7 +161,9 @@ if (rx200Rms < 0.65) fail('200 Hz: Empfangsfilter dämpft die Stimme zu stark');
 // Build 34 hat die FIR-Gewichte (sin, Bessel) für jedes Sample neu berechnet:
 // auf dem Raspberry Pi 3 5,7-mal zu langsam, der Browser blieb stumm.
 // Regel (docs/ENTWICKLUNG.md): teure Mathematik nur im Konstruktor.
-const HEAVY = ['sin', 'cos', 'tan', 'sqrt', 'exp', 'log', 'pow', 'atan2'];
+const HEAVY = ['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sinh', 'cosh',
+               'tanh', 'sqrt', 'cbrt', 'hypot', 'exp', 'expm1', 'log', 'log10',
+               'log2', 'log1p', 'pow'];
 
 function countingMath() {
   const counts = { n: 0 };
@@ -177,7 +179,7 @@ function countingMath() {
   return { m, counts };
 }
 
-function heavyCallsInProcess(file, rate) {
+function heavyCallsInProcess(file, rate, extras) {
   const { m, counts } = countingMath();
   const ctx = loadWorklet(file, rate, m);
   const proc = new ctx._cls();
@@ -195,6 +197,7 @@ function heavyCallsInProcess(file, rate) {
       }
     }
   } else {
+    for (const msg of extras || []) proc.port.onmessage({ data: msg });
     proc.port.onmessage({ data: { active: true } });
     const frame = new Float32Array(128);
     for (let i = 0; i < 128; i++) frame[i] = ((i % 32) - 16) / 40;
@@ -211,6 +214,21 @@ for (const [file, rate] of [['rx-worklet.js', 48000], ['rx-worklet.js', 44100],
   const n = heavyCallsInProcess(file, rate);
   console.log(file, rate, 'teure Math-Aufrufe je Sample in process():', n.toFixed(4));
   if (n > 0.01) fail(file + ' @' + rate + ': process() rechnet ' + n.toFixed(2) + 'x sin/sqrt/… je Sample; Gewichte im Konstruktor vorberechnen (docs/ENTWICKLUNG.md)');
+}
+
+// Senden mit allem, was der Ton-Thread je Sample tun kann: 5-Band-EQ, Noise
+// Gate und Kompressor (Schwelle tief, damit er wirklich regelt). Die
+// Zielverstärkung des Kompressors darf nur mit Steuerrate (alle 32 Samples)
+// neu gerechnet werden; log10/pow je Sample wären 2 Aufrufe je Sample.
+const TX_ALL = [
+  { type: 'eq', on: true, bands: [{ hz: 100, db: 6, q: 1 }, { hz: 400, db: -3, q: 1.4 },
+    { hz: 1200, db: 4, q: 2 }, { hz: 3000, db: 3, q: 1.4 }, { hz: 6000, db: -6, q: 1 }] },
+  { type: 'dyn', gate: true, gateDb: -50, gateMs: 2, comp: true, compDb: -30, ratio: 4, outDb: 3 },
+];
+for (const rate of [48000, 44100]) {
+  const n = heavyCallsInProcess('tx-worklet.js', rate, TX_ALL);
+  console.log('tx-worklet.js', rate, 'mit EQ, Gate, Kompressor, teure Math-Aufrufe je Sample:', n.toFixed(4));
+  if (n > 0.05) fail('tx-worklet.js @' + rate + ' mit EQ/Gate/Kompressor: ' + n.toFixed(2) + ' teure Aufrufe je Sample; nur mit Steuerrate rechnen (docs/ENTWICKLUNG.md)');
 }
 
 // Grobe Zeitgrenze: 1 s Empfang bei 48 kHz. Hier in der vm-Sandbox braucht

@@ -19,13 +19,13 @@
     weboberflaeche: 1,
     'weboberfläche': 1,
     'web interface': 1,
-    'oberfläche': 1,
-    oberflaeche: 1,
-    appearance: 1
+    'hw-ptt über serial': 1,
+    'hw-ptt via serial': 1
   };
 
   function keyOf(el) {
-    return String(el && el.textContent || '').trim().toLowerCase();
+    const label = el && el.querySelector('.list-head > span:last-child');
+    return String((label || el) && (label || el).textContent || '').trim().toLowerCase();
   }
 
   function card(nodes, wide) {
@@ -78,6 +78,22 @@
       right.appendChild(rcTitle.parentNode);
     }
 
+    const serialTitle = document.getElementById('serial-title');
+    if (serialTitle && serialTitle.parentNode && serialTitle.parentNode.parentNode === right) {
+      right.appendChild(serialTitle.parentNode);
+    }
+
+    const stationHead = Array.from(right.querySelectorAll('h2.section')).find((h) => {
+      const key = keyOf(h);
+      return key.indexOf('station') === 0;
+    });
+    const webHead = document.getElementById('web_title');
+    if (stationHead && webHead && stationHead.parentNode && webHead.parentNode
+        && stationHead.parentNode.parentNode === right && webHead.parentNode.parentNode === right
+        && stationHead.parentNode.nextElementSibling !== webHead.parentNode) {
+      right.insertBefore(webHead.parentNode, stationHead.parentNode.nextElementSibling);
+    }
+
     const apiPort = document.getElementById('api_port');
     if (apiPort) {
       const apiCard = apiPort.closest('.skin-settings-card');
@@ -88,7 +104,7 @@
     actions.className = 'skin-settings-actions';
     const result = document.getElementById('result');
     if (result) actions.appendChild(result);
-    for (const id of ['save', 'test', 'echo']) {
+    for (const id of ['test', 'echo']) {
       const btn = document.getElementById(id);
       if (btn) actions.appendChild(btn);
     }
@@ -100,16 +116,15 @@
       form.insertBefore(net, actions);
     }
 
-    const expert = form.querySelector(':scope > details.expert');
-    if (expert) {
-      const afterNet = net && net.parentNode === form ? net.nextElementSibling : actions;
-      form.insertBefore(card([expert], true), afterNet || actions);
-    }
-
     const sstvClean = document.getElementById('sstv-clean');
     if (sstvClean) {
       sstvClean.classList.add('skin-settings-card', 'skin-settings-wide');
       form.insertBefore(sstvClean, actions);
+    }
+
+    const expert = form.querySelector(':scope > details.expert');
+    if (expert) {
+      form.insertBefore(card([expert], true), actions);
     }
 
     const about = document.querySelector('main.wrap > section.about');
@@ -120,7 +135,7 @@
         updateCard.className = 'skin-settings-card skin-settings-wide';
         const title = document.createElement('h2');
         title.className = 'section';
-        title.textContent = (window.FMNW_LANG === 'en') ? 'Update' : 'Update';
+        title.innerHTML = '<span class="list-head"><span class="list-ico list-ico-upd" aria-hidden="true"></span><span>Update</span></span>';
         updateCard.appendChild(title);
         updateCard.appendChild(update);
         about.parentNode.insertBefore(updateCard, about);

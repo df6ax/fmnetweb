@@ -5,8 +5,9 @@ KI-Assistenten. Sie stammen aus Fehlern, die schon einmal ausgeliefert wurden.
 
 ## Ton-Thread: Raspberry Pi 3 ist der Maßstab
 
-Die Audio-Worklets `fmnetweb/static/rx-worklet.js` (Empfang) und
-`fmnetweb/static/tx-worklet.js` (Senden) laufen im Ton-Thread des Browsers.
+Die Audio-Worklets `fmnetweb/static/rx-worklet.js` (Empfang),
+`fmnetweb/static/tx-worklet.js` (Senden) und `fmnetweb/static/tx-dyn-worklet.js`
+(Mikrofontest in den Einstellungen) laufen im Ton-Thread des Browsers.
 Viele Nutzer öffnen die Oberfläche in Chromium direkt auf dem Raspberry Pi,
 auch auf einem Pi 3 oder Pi 4. Ist `process()` zu langsam, gibt der Browser
 keinen oder nur zerhackten Ton aus. Eine Fehlermeldung gibt es dabei nicht.
@@ -15,7 +16,11 @@ keinen oder nur zerhackten Ton aus. Eine Fehlermeldung gibt es dabei nicht.
 lesen, multiplizieren und addieren. Filtergewichte, `sin`/`cos`, Bessel-Reihen,
 `sqrt`, `exp` usw. **einmal im Konstruktor** (oder beim Ändern einer
 Einstellung) berechnen und als Tabelle ablegen. Einmal pro Block (z. B. Pegel
-mit `sqrt`) ist erlaubt.
+mit `sqrt`) ist erlaubt. Was sich mit dem Signal ändern muss, etwa die
+Verstärkung eines Kompressors, wird mit **Steuerrate** neu gerechnet (alle 32
+Samples) und dazwischen nur geglättet. `log10`/`pow` für jedes Sample sind
+verboten. Der Kompressor steht dreimal im Code (`tx-worklet.js`,
+`tx-dyn-worklet.js`, `tx_dyn.js`); Änderungen in allen drei gleich machen.
 
 **Was passiert ist:** Build 34 (2.2.0) hat für die gebrochene Umrechnung der
 Abtastrate die Gewichte des Kaiser-FIR (64 Taps) für jedes Ausgabesample neu
@@ -33,7 +38,8 @@ wird. Der Klang weicht um weniger als −100 dB von Build 34 ab.
 
 **Prüfung:** `node tests/test_resample.js` (auch über `pytest
 tests/test_resample.py`) zählt die teuren `Math`-Aufrufe in `process()` und
-misst grob die Rechenzeit. Der Test schlägt fehl, sobald wieder pro Sample
+misst grob die Rechenzeit. Das Senden wird dabei auch mit eingeschaltetem
+EQ, Noise Gate und Kompressor geprüft. Der Test schlägt fehl, sobald wieder pro Sample
 gerechnet wird. Nicht abschwächen, sondern den Code ändern.
 
 **Bei Änderungen an der Tonverarbeitung im Browser zusätzlich auf dem Test-Pi

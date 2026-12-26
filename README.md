@@ -26,6 +26,7 @@ Die Verbindung zum Funknetz hält [SvxLink](https://github.com/sm0svx/svxlink) 2
 - **SSTV** senden und empfangen: Robot, Martin, Scottie, PD, Pasokon, MP und Schwarzweiß, auf Wunsch mit Kamera und mit gemeinsamer Galerie für alle Geräte
 - **EasyPal (HamDRM):** digitale Bildübertragung. Das Zusammenspiel mit EasyPal und QSSTV ist noch nicht bestätigt
 - **Icom RC-28** als Bedienteil am PC (Chrome, Edge, Opera, Vivaldi)
+- **HW-PTT über Serial** über USB-Seriell-Adapter am PC (Chrome, Edge, Opera, Vivaldi)
 - **APRS-Positionsmeldung**, standardmäßig aus
 - **Audio-API** (TCP) für andere Programme, standardmäßig aus
 - **Acht Farb-Skins** und Tablet-Ansicht

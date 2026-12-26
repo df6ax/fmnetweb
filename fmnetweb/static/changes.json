@@ -1,5 +1,20 @@
 [
   {
+    "build": 36, "version": "2.3.0", "date": "2026-12-26",
+    "de": [
+      "Hardware-Tasten über einen USB-Seriell-Adapter: PTT, Suchlauf, TG-Sprünge, Stummschalten, Lautstärke und Aufnahme, mit Doppelklick und LEDs (von Jörg, DK8DE)",
+      "Gesprächsaufnahmen der aktuellen TG als MP3 zum Anhören, Herunterladen und Löschen (von Jörg, DK8DE)",
+      "5-Band-EQ, Noise Gate und Kompressor für den Sendeton, Pegelanzeigen mit Spitzenwert (von Jörg, DK8DE)",
+      "Tastenkürzel am PC, Geräteauswahl im Lautstärke-Dialog, eigene Namen für Buddys, Einstellungen mit Symbolen und Hilfe als Dialog (von Jörg, DK8DE)"
+    ],
+    "en": [
+      "Hardware keys via a USB serial adapter: PTT, scan, TG jumps, mute, volume and recording, with double click and LEDs (by Jörg, DK8DE)",
+      "Recordings of the current TG as MP3 to listen to, download and delete (by Jörg, DK8DE)",
+      "5-band EQ, noise gate and compressor for the transmit audio, level meters with peak hold (by Jörg, DK8DE)",
+      "Keyboard shortcuts on the PC, device selection in the volume dialog, custom names for buddies, settings with icons and help as dialogs (by Jörg, DK8DE)"
+    ]
+  },
+  {
     "build": 35, "version": "2.2.1", "date": "2026-12-26",
     "de": [
       "Empfang auf Raspberry Pi 3 und 4 wieder hörbar: Seit 2.2.0 brauchte der neue Klangfilter im Browser so viel Rechenzeit, dass kleine Geräte keinen Ton mehr ausgaben. Der Klang bleibt gleich, die Rechenlast ist etwa 40-mal kleiner"

@@ -1,0 +1,242 @@
+"""Serielle Sendetaste (fmnetweb/static/serial_ptt.js) – läuft per Node, sonst übersprungen."""
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+SERIAL = ROOT / "fmnetweb/static/serial_ptt.js"
+NODE = shutil.which("node")
+if NODE and NODE.startswith("/mnt/"):
+    NODE = None
+
+
+def run_js(body: str):
+    if not NODE:
+        pytest.skip("node nicht installiert")
+    script = "const s = require(%s);\n%s" % (json.dumps(str(SERIAL)), body)
+    r = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_idle_ignores_unstable_lines():
+    r = run_js(
+        "const samples = ["
+        "{clearToSend: true, dataSetReady: true, dataCarrierDetect: false, ringIndicator: false},"
+        "{clearToSend: true, dataSetReady: true, dataCarrierDetect: false, ringIndicator: false},"
+        "{clearToSend: true, dataSetReady: false, dataCarrierDetect: true, ringIndicator: true},"
+        "{clearToSend: true, dataSetReady: true, dataCarrierDetect: false, ringIndicator: false},"
+        "{clearToSend: true, dataSetReady: true, dataCarrierDetect: false, ringIndicator: false},"
+        "{clearToSend: true, dataSetReady: true, dataCarrierDetect: false, ringIndicator: false},"
+        "{clearToSend: true, dataSetReady: true, dataCarrierDetect: false, ringIndicator: false}"
+        "];"
+        "console.log(JSON.stringify(s.stableIdle(samples)));"
+    )
+    assert r == {"clearToSend": True, "dataSetReady": True, "dataCarrierDetect": False, "ringIndicator": False}
+
+
+def test_press_when_cts_or_dsr_leaves_idle():
+    r = run_js(
+        "const idle = {clearToSend: true, dataSetReady: true, dataCarrierDetect: true, ringIndicator: true};"
+        "const f = (cts, dsr, dcd, ri) => s.pressedOf("
+        "{clearToSend: cts, dataSetReady: dsr, dataCarrierDetect: dcd, ringIndicator: ri}, idle);"
+        "console.log(JSON.stringify([f(true, true, true, true), f(false, true, true, true),"
+        " f(true, false, true, true), f(true, true, false, true), f(true, true, true, false),"
+        " f(true, true, true, true)]));"
+    )
+    assert r == [False, True, True, True, True, False]
+
+
+def test_inverted_adapter_uses_idle_level():
+    r = run_js(
+        "const idle = {clearToSend: false, dataSetReady: false};"
+        "console.log(JSON.stringify(["
+        "s.pressedOf({clearToSend: false, dataSetReady: false}, idle),"
+        "s.pressedOf({clearToSend: true, dataSetReady: false}, idle)]));"
+    )
+    assert r == [False, True]
+
+
+def test_line_down_is_per_input():
+    r = run_js(
+        "const idle = {clearToSend: true, dataSetReady: true, dataCarrierDetect: true, ringIndicator: true};"
+        "const now = {clearToSend: false, dataSetReady: true, dataCarrierDetect: true, ringIndicator: false};"
+        "console.log(JSON.stringify(["
+        "s.lineDown(now, idle, 'clearToSend'),"
+        "s.lineDown(now, idle, 'dataSetReady'),"
+        "s.lineDown(now, idle, 'dataCarrierDetect'),"
+        "s.lineDown(now, idle, 'ringIndicator')]));"
+    )
+    assert r == [True, False, False, True]
+
+
+def test_default_map_is_ptt_and_latch_only_for_ptt():
+    r = run_js(
+        "const d = s.defaultMap();"
+        "const w = s.writeMap({"
+        "clearToSend: {action: 'scan', latch: true, double: 'mute'},"
+        "dataSetReady: {action: 'ptt', latch: true, double: 'next'},"
+        "dataCarrierDetect: {action: 'mute', latch: true, double: 'nope'},"
+        "ringIndicator: {action: 'ptt', latch: true, double: 'scan'}"
+        "});"
+        "console.log(JSON.stringify([d.clearToSend, d.dataSetReady, d.ringIndicator, w.clearToSend, w.dataSetReady, w.dataCarrierDetect, w.ringIndicator]));"
+    )
+    assert r[0] == {"action": "ptt", "latch": False, "double": "off"}
+    assert r[1] == {"action": "ptt", "latch": False, "double": "off"}
+    assert r[2] == {"action": "off", "latch": False, "double": "off"}
+    assert r[3] == {"action": "scan", "latch": False, "double": "mute"}
+    assert r[4] == {"action": "ptt", "latch": True, "double": "next"}
+    assert r[5] == {"action": "mute", "latch": False, "double": "off"}
+    assert r[6] == {"action": "ptt", "latch": True, "double": "scan"}
+    extra = run_js(
+        "const w = s.writeMap({"
+        "clearToSend: {action: 'micmute', latch: true, double: 'buddy2'},"
+        "dataSetReady: {action: 'favactive', latch: false, double: 'home'},"
+        "dataCarrierDetect: {action: 'volup', latch: false, double: 'voldown'},"
+        "ringIndicator: {action: 'back', latch: false, double: 'sstvmute'}"
+        "});"
+        "console.log(JSON.stringify([w.clearToSend, w.dataSetReady, w.dataCarrierDetect, w.ringIndicator]));"
+    )
+    assert extra[0] == {"action": "micmute", "latch": False, "double": "buddy2"}
+    assert extra[1] == {"action": "favactive", "latch": False, "double": "home"}
+    assert extra[2] == {"action": "volup", "latch": False, "double": "voldown"}
+    assert extra[3] == {"action": "back", "latch": False, "double": "sstvmute"}
+
+
+def test_output_map_defaults_off_and_keeps_chosen_signal():
+    r = run_js(
+        "const d = s.defaultMap();"
+        "const w = s.writeMap({"
+        "clearToSend: {action: 'ptt', latch: false},"
+        "outputs: {dataTerminalReady: 'buddy2', requestToSend: 'sstv', txd: 'ptt', extra: 'nope'},"
+        "blinks: {dataTerminalReady: 'monitor', requestToSend: 'ptt', txd: 'jump', extra: 'nope'}"
+        "});"
+            "const bad = s.writeMap({outputs: {dataTerminalReady: 'nope', requestToSend: 'monitor', txd: 'nope'},"
+            " blinks: {dataTerminalReady: 'nope', requestToSend: 'buddy', txd: 'nope'}});"
+        "const kept = s.writeMap({outputs: {dataTerminalReady: 'buddy'}});"
+        "console.log(JSON.stringify([d.outputs, d.blinks, w.outputs, w.blinks, w.clearToSend, bad.outputs, bad.blinks, kept.blinks]));"
+    )
+    assert r[0] == {"dataTerminalReady": "off", "requestToSend": "off", "txd": "off"}
+    assert r[1] == {"dataTerminalReady": "off", "requestToSend": "off", "txd": "off"}
+    assert r[2] == {"dataTerminalReady": "buddy2", "requestToSend": "sstv", "txd": "ptt"}
+    assert r[3] == {"dataTerminalReady": "monitor", "requestToSend": "ptt", "txd": "jump"}
+    assert r[4] == {"action": "ptt", "latch": False, "double": "off"}
+    assert r[5] == {"dataTerminalReady": "off", "requestToSend": "monitor", "txd": "off"}
+    assert r[6] == {"dataTerminalReady": "off", "requestToSend": "buddy", "txd": "off"}
+    assert r[7] == {"dataTerminalReady": "off", "requestToSend": "off", "txd": "off"}
+
+
+def test_signal_on_matches_buddy_monitor_and_jump():
+    r = run_js(
+        "const info = {"
+        "active: [{tg: 26262, call: 'DL1ABC-APP'}, {tg: 99, call: 'DK8DE'}],"
+        "buddies: ['DL1ABC', 'DO7XY'],"
+        "buddySwitch: ['DO7XY'],"
+        "monitor: [26262],"
+        "favoriteSwitch: [262],"
+        "own: 'DK8DE'"
+        "};"
+        "const star = {active: [{tg: 5, call: 'DO7XY'}], buddies: ['DO7XY'], buddySwitch: ['DO7XY'],"
+        " monitor: [5], favoriteSwitch: [5], own: 'DK8DE'};"
+        "console.log(JSON.stringify(["
+        "s.signalOn('buddy', info), s.signalOn('buddy2', info), s.signalOn('monitor', info), s.signalOn('jump', info),"
+        "s.signalOn('buddy', star), s.signalOn('buddy2', star), s.signalOn('monitor', star), s.signalOn('jump', star),"
+        "s.signalOn('off', star), s.signalOn('buddy', {active: [{tg: 1, call: 'DK8DE-L'}], buddies: ['DK8DE'], own: 'DK8DE'}),"
+        "s.signalOn('sstv', {sstv: true}), s.signalOn('sstv', {sstv: false}), s.signalOn('sstv', star),"
+        "s.signalOn('ptt', {ptt: true}), s.signalOn('ptt', {ptt: false}), s.signalOn('ptt', star),"
+        "s.signalOn('mute', {mute: true}), s.signalOn('mute', {mute: false}), s.signalOn('mute', star),"
+        "s.signalOn('buddyhold', {buddyhold: true}), s.signalOn('scanhold', {scanhold: true}),"
+        "s.signalOn('sstvtx', {sstvtx: true}), s.signalOn('sstvmute', {sstvmute: true}),"
+        "s.signalOn('micmute', {micmute: true}), s.signalOn('rx', {rx: true}),"
+        "s.signalOn('link', {link: true}), s.signalOn('scan', {scan: true}),"
+        "s.signalOn('scan', star)"
+        "]));"
+    )
+    assert r == [True, False, True, False, True, True, True, True, False, False, True, False, False, True, False, False,
+                 True, False, False, True, True, True, True, True, True, True, True, False]
+
+
+def test_led_mode_priority():
+    r = run_js(
+        "const blink = {steady: false, blink: true, mode: 'blink'};"
+        "const steady = {steady: true, blink: false, mode: 'steady'};"
+        "console.log(JSON.stringify(["
+        "s.ledMode(false, false).mode, s.ledMode(true, false).mode, s.ledMode(false, true).mode,"
+        "s.ledMode(true, true).mode,"
+        "s.ledMode(true, true, blink).mode, s.ledMode(true, true, steady).mode,"
+        "s.ledMode(true, false, {steady: true, blink: true, mode: 'blink'}).mode,"
+        "s.ledMode(false, true, {steady: true, blink: true, mode: 'steady'}).mode"
+        "]));"
+    )
+    assert r == ["off", "steady", "blink", "steady", "steady", "blink", "steady", "blink"]
+
+
+def test_pages_load_serial_ptt():
+    page = (ROOT / "fmnetweb/static/index.html").read_text(encoding="utf-8")
+    settings = (ROOT / "fmnetweb/static/settings.html").read_text(encoding="utf-8")
+    app = (ROOT / "fmnetweb/static/app.js").read_text(encoding="utf-8")
+    devices = (ROOT / "fmnetweb/static/settings_devices.js").read_text(encoding="utf-8")
+    assert page.index("/static/serial_ptt.js") < page.index("/static/app.js")
+    assert settings.index("/static/serial_ptt.js") < settings.index("/static/settings_devices.js")
+    assert 'id="serial-ptt"' in settings and 'id="serial-connect"' in settings
+    assert 'id="serial-disconnect"' in settings
+    assert 'id="serial-cts"' in settings and 'id="serial-dsr"' in settings and 'id="serial-dcd"' in settings
+    assert 'id="serial-dsr-name"' in settings and '>RSD<' in settings
+    assert 'id="serial-ri"' in settings
+    assert 'id="serial-dtr"' in settings and 'id="serial-rts"' in settings and 'id="serial-txd"' in settings
+    assert 'id="serial-dtr-blink"' in settings and 'id="serial-rts-blink"' in settings and 'id="serial-txd-blink"' in settings
+    assert 'id="serial-dtr-test"' in settings and 'id="serial-rts-test"' in settings and 'id="serial-txd-test"' in settings
+    assert 'id="serial-dtr-blink-test"' in settings and 'id="serial-rts-blink-test"' in settings and 'id="serial-txd-blink-test"' in settings
+    assert "wantOutputs" in devices and "ledTest" in devices
+    assert "DTR dauer leuchten" in settings and "DTR blinken" in settings
+    assert "break: !!level.txd" in (ROOT / "fmnetweb/static/serial_ptt.js").read_text(encoding="utf-8")
+    assert "api.ledMode(steady, blink, serialLedPrev[pin])" in app
+    assert "<= 15" in app
+    serial = (ROOT / "fmnetweb/static/serial_ptt.js").read_text(encoding="utf-8")
+    assert "ringIndicator" in serial
+    assert "out.ringIndicator" not in serial
+    assert "k === 'ringIndicator'" in serial
+    assert "RI" in devices
+    assert 'id="serial-cts-latch"' in settings
+    assert 'id="serial-cts-double"' in settings and 'id="serial-ri-double"' in settings
+    assert settings.count('>Einfachklick<') == 4 and settings.count('>Doppelklick<') == 4
+    assert 'id="serial-cts-name"' in settings and 'id="serial-ri-name"' in settings
+    assert 'id="serial-lines"' not in settings
+    assert "serial-on" in devices and "dev.down[key]" in devices
+    assert "SERIAL_DBL_MS" in app
+    assert "Nächste aktive TG" in settings and "Audio stumm" in settings
+    assert "Mikrofon stumm" in settings and "Nächster aktiver Buddy" in settings
+    assert "Nächste aktive Favoriten-TG" in settings and "Nächste Favoriten-TG" in settings
+    assert "Vorherige Favoriten-TG" in settings and "Standard-TG" in settings
+    assert "Vorherige TG" in settings and "Buddy mit zwei Sternen" in settings
+    assert "Lautstärke lauter" in settings and "Lautstärke leiser" in settings
+    assert "SSTV-Töne stumm" in settings
+    assert settings.count('value="micmute"') == 14 and settings.count('value="favactive"') == 8
+    assert "serialMicMute" in app and "serialHomeTg" in app and "serialBackTg" in app
+    assert "Buddy spricht" in settings and "Sofort-Wechsel aktiv" in settings
+    assert "Buddy-Nachlauf" in settings and "Suchlauf hält auf einer TG" in settings
+    assert "Eigenes SSTV wird gesendet" in settings and "Funknetz verbunden" in settings
+    assert "setupSerialTips" in devices and "serial-tip" in devices
+    assert "SSTV aktiv" in settings and 'value="ptt">PTT' in settings
+    assert settings.count('value="mute">Stummgeschaltet') == 6
+    assert "mute: rxMutes.size > 0" in app
+    assert "ptt: !pttRefused && (pttDown || pttLatched || serialLatchWant || serialHold.size > 0)" in app
+    assert "serialApplyOutputs();" in app
+    assert "fmnw-ptt-latch" in devices and "applyLatchChecks" in devices
+    assert "wantOutputs" in app and "serialApplyOutputs" in app
+    assert "setSignals" in (ROOT / "fmnetweb/static/serial_ptt.js").read_text(encoding="utf-8")
+    assert "HW-PTT über Serial" in settings
+    assert "readMap" in devices and "writeMap" in devices
+    assert "fmnw-serial-map" in (ROOT / "fmnetweb/static/serial_ptt.js").read_text(encoding="utf-8")
+    assert "serialLine" in app and "serialNextTg" in app
+    assert "muteRx('serial'" in app
+    assert "SERIAL_RECENT_S = 10" in app
+    assert "Serielle Sendetaste" not in settings
+    assert "pttSource === 'serial'" in app
+    assert "pressPtt('serial')" in app
+    assert "serialPtt.autoConnect()" in app
+    assert 'id="k-scan"' in page
+    assert 'id="sstv-dot"' in page

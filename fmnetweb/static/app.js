@@ -20,12 +20,16 @@
   let stAt = 0;           // performance.now() beim Empfang
   let activeItems = [];
   let lhItems = [];
+  let tgSeen = null;
+  let prevTg = null;
+  let micMuted = false;
   const names = new Map();
   let echotest = new URLSearchParams(location.search).has('echotest');
 
   // Ton
   let ctx = null;
   let gain = null;
+  let recGain = null;
   let rxNode = null;
   let txNode = null;
   let audioStarted = false;
@@ -33,6 +37,7 @@
   let micPromise = null;
   let rxBufferMs = null;
   let rxLevel = 0;
+  let rxPeak = 0;
   let micLevel = 0;
   const rxMutes = new Set();   // Gründe für stummen Empfang (z. B. 'sstv')
 
@@ -42,12 +47,20 @@
   let pttSent = false;
   let pttSentAt = 0;
   let pttRefused = false;   // Dienst hat „ptt on“ abgelehnt (notice.ptt_refused)
+  const LS_PTT_LATCH = 'fmnw-ptt-latch';
+  let pttLatchMode = false; // true: SENDEN rastet, false: gedrückt halten
+  let pttLatched = false;
 
   // RC-28: Drehknopf wählt eine Favoriten-TG vor, F-1 wechselt dorthin
   const RC_PREVIEW_MS = 4000;
   const LS_RC_SENS = 'fmnw-rc28-steps';
   let rc = null;
   let rcPreview = null;     // {tg, until} solange eine TG vorgewählt ist
+  let serialPtt = null;
+  const serialHold = new Set();
+  let serialLatchWant = false;
+  let serialNotice = '';
+  const SERIAL_RECENT_S = 10;
 
   // --- Hilfen ------------------------------------------------------------
   function fmtDur(sec) {
@@ -70,6 +83,23 @@
   function tgName(tg) {
     if (st && st.tg === tg && st.tg_name) return st.tg_name;
     return names.get(tg) || '';
+  }
+  let customTgNames = {};
+  function buddyTgLabel(tg) {
+    const custom = customTgNames[String(tg)];
+    if (typeof custom === 'string' && custom.trim()) return custom.trim();
+    return tgName(tg);
+  }
+  function noteCustomTgNames(map) {
+    customTgNames = map && typeof map === 'object' ? map : {};
+    buddyListKey = '';
+    renderBuddyList();
+  }
+  function loadCustomTgNames() {
+    fetch('/api/custom-tg-names', { cache: 'no-store', credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d && d.names) noteCustomTgNames(d.names); })
+      .catch(() => {});
   }
   function rememberNames(items) {
     for (const it of items) {
@@ -128,26 +158,150 @@
     if (level === 1) return who + ' sofort folgen, wenn er spricht';
     return who + ' in die Buddy-Liste übernehmen';
   }
+  function heardName(call) {
+    const want = String(call || '').toUpperCase();
+    const base = baseCall(want);
+    const pools = [activeItems, lhItems, st && Array.isArray(st.history) ? st.history : []];
+    for (const items of pools) {
+      for (const it of items) {
+        if (!it || !it.call || typeof it.name !== 'string' || !it.name.trim()) continue;
+        const c = String(it.call).toUpperCase();
+        if (c === want || baseCall(c) === base) return it.name.trim();
+      }
+    }
+    return '';
+  }
   function stepBuddy(call) {
     const b = buddyOf(call);
     const level = buddyLevel(call);
-    if (level === 0) send({ cmd: 'buddy_add', call: baseCall(call) });
+    if (level === 0) send({ cmd: 'buddy_add', call: baseCall(call), name: heardName(call) });
     else if (level === 1) send({ cmd: 'buddy_switch', call: b, on: true });
     else send({ cmd: 'buddy_remove', call: b });
   }
+  const BUDDY_LED_MS = 5000;
+  const buddyHold = new Map();
+  const buddyNameSent = new Set();
   let buddyListKey = '';
+  function buddyTalk(call) {
+    let best = null;
+    for (const it of activeItems) {
+      if (!it || typeof it.tg !== 'number' || buddyOf(it.call) !== call) continue;
+      if (!best || (it.since || 0) < (best.since || 0)) best = it;
+    }
+    if (!best && st && st.talker && st.talker.call && typeof st.tg === 'number'
+        && buddyOf(st.talker.call) === call) {
+      best = { tg: st.tg, call: st.talker.call, since: 0, name: st.talker.name || '' };
+    }
+    return best;
+  }
+  function buddyShown(call) {
+    const live = buddyTalk(call);
+    const now = Date.now();
+    if (live) {
+      buddyHold.set(call, { tg: live.tg, until: now + BUDDY_LED_MS, name: live.name || '' });
+      return { tg: live.tg, live: true, name: live.name || '' };
+    }
+    const held = buddyHold.get(call);
+    if (held && held.until > now) return { tg: held.tg, live: false, name: held.name || '' };
+    if (held) buddyHold.delete(call);
+    return null;
+  }
+  function buddyNameOf(call) {
+    const names = st && st.buddy_names && typeof st.buddy_names === 'object' ? st.buddy_names : {};
+    return typeof names[call] === 'string' ? names[call] : '';
+  }
+  function buddyListName(call) {
+    const b = buddyOf(call);
+    return b ? buddyNameOf(b).trim() : '';
+  }
+  function rememberBuddyName(call, name) {
+    const clean = String(name || '').trim();
+    if (!call || !clean || buddyNameOf(call) || buddyNameSent.has(call)) return;
+    buddyNameSent.add(call);
+    send({ cmd: 'buddy_name', call: call, name: clean });
+  }
+  let buddyNameDraft = null;
+  let buddyNameHold = false;
+  function rememberBuddyNameDraft(input) {
+    if (!input) return;
+    buddyNameDraft = {
+      call: input.dataset.call || '',
+      value: input.value,
+      start: input.selectionStart,
+      end: input.selectionEnd,
+    };
+  }
+  function startBuddyNameEdit(li, call, draft) {
+    if (!li || li.querySelector('.buddy-name-edit')) return;
+    const shown = li.querySelector('.buddy-note');
+    const input = el('input', 'buddy-name-edit');
+    input.type = 'text';
+    input.maxLength = 40;
+    input.dataset.call = call;
+    input.value = draft && typeof draft.value === 'string' ? draft.value : buddyNameOf(call);
+    input.setAttribute('aria-label', 'Name für ' + call);
+    let done = false;
+    const finish = (save) => {
+      if (done) return;
+      done = true;
+      buddyNameDraft = null;
+      if (save) send({ cmd: 'buddy_name', call: call, name: input.value });
+      if (input.parentNode) input.remove();
+      buddyListKey = '';
+      renderBuddyList();
+    };
+    input.addEventListener('input', () => rememberBuddyNameDraft(input));
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', () => {
+      if (buddyNameHold) return;
+      finish(true);
+    });
+    input.addEventListener('click', (ev) => ev.stopPropagation());
+    if (shown) shown.replaceWith(input);
+    else li.insertBefore(input, li.querySelector('.buddy-name-btn'));
+    input.focus();
+    if (draft && typeof draft.start === 'number') {
+      const end = typeof draft.end === 'number' ? draft.end : draft.start;
+      input.setSelectionRange(draft.start, end);
+    } else input.select();
+    rememberBuddyNameDraft(input);
+  }
   function renderBuddyList() {
     const box = $('buddy-items');
     const empty = $('buddy-empty');
     if (!box || !empty) return;
+    const openEdit = box.querySelector('.buddy-name-edit');
+    if (openEdit) {
+      rememberBuddyNameDraft(openEdit);
+      return;
+    }
     const list = st && Array.isArray(st.buddies) ? st.buddies : [];
     const switches = st && Array.isArray(st.buddy_switch) ? st.buddy_switch : [];
-    const key = JSON.stringify([list, switches]);
+    const talks = list.map((call) => {
+      const talk = buddyShown(call);
+      if (talk && talk.name) rememberBuddyName(call, talk.name);
+      return talk ? talk.tg + '|' + buddyTgLabel(talk.tg) : '';
+    });
+    const notes = list.map((call) => buddyNameOf(call));
+    const key = JSON.stringify([list, switches, talks, notes]);
     if (key === buddyListKey) return;
+    const draft = buddyNameDraft;
     buddyListKey = key;
+    const scrollBox = box.closest('.buddy-box');
+    const scrollTop = scrollBox ? scrollBox.scrollTop : 0;
+    buddyNameHold = true;
+    try {
     box.textContent = '';
-    for (const call of list) {
-      const li = el('li', 'buddy-item');
+    // Sprechende Buddys stehen oben, die gespeicherte Reihenfolge bleibt darunter erhalten.
+    const ordered = [];
+    for (let i = 0; i < list.length; i++) if (talks[i]) ordered.push(list[i]);
+    for (let i = 0; i < list.length; i++) if (!talks[i]) ordered.push(list[i]);
+    for (const call of ordered) {
+      const talk = buddyShown(call);
+      const li = el('li', 'buddy-item' + (talk ? ' talk' : ''));
       const follow = switches.indexOf(call) >= 0;
       const star = el('button', 'buddy-star' + (follow ? ' follow' : ''), follow ? '★★' : '★');
       star.type = 'button';
@@ -159,7 +313,40 @@
       star.setAttribute('aria-label', stitle);
       star.setAttribute('aria-pressed', follow ? 'true' : 'false');
       li.appendChild(star);
-      li.appendChild(el('span', 'buddy-call', call));
+      const led = el('span', 'buddy-led' + (talk ? ' on' : ''));
+      led.setAttribute('aria-hidden', 'true');
+      li.appendChild(led);
+      const who = el('span', 'buddy-who');
+      who.appendChild(el('span', 'buddy-call', call));
+      const line = el('span', 'buddy-line');
+      const note = buddyNameOf(call);
+      const noteEl = el('span', 'buddy-note', note);
+      noteEl.title = note ? 'Name ändern' : 'Name eintragen';
+      line.appendChild(noteEl);
+      const tgEl = el('span', 'buddy-tg');
+      if (talk) {
+        const label = buddyTgLabel(talk.tg);
+        if (label) tgEl.appendChild(el('span', 'buddy-tg-name', label));
+        tgEl.appendChild(el('span', 'buddy-tg-num', String(talk.tg)));
+        tgEl.title = label ? label + ' ' + talk.tg : 'TG ' + talk.tg;
+      }
+      line.appendChild(tgEl);
+      who.appendChild(line);
+      li.appendChild(who);
+      const edit = el('button', 'buddy-name-btn', 'Name');
+      edit.type = 'button';
+      edit.dataset.call = call;
+      edit.title = note ? 'Name ändern' : 'Name eintragen';
+      edit.setAttribute('aria-label', edit.title + ' für ' + call);
+      li.appendChild(edit);
+      if (talk) {
+        li.dataset.tg = String(talk.tg);
+        const go = call + ' spricht auf TG ' + talk.tg + ', antippen zum Wechseln';
+        li.title = go;
+        li.setAttribute('aria-label', go);
+        noteEl.title = go;
+        tgEl.title = go;
+      }
       const rm = el('button', 'buddy-rm', '✕');
       rm.type = 'button';
       rm.dataset.call = call;
@@ -170,6 +357,19 @@
       box.appendChild(li);
     }
     empty.classList.toggle('hidden', list.length > 0);
+    if (scrollBox) scrollBox.scrollTop = scrollTop;
+    } finally {
+      buddyNameHold = false;
+    }
+    if (draft && draft.call) {
+      let row = null;
+      for (const li of box.children) {
+        const callEl = li.querySelector('.buddy-call');
+        if (callEl && callEl.textContent === draft.call) { row = li; break; }
+      }
+      if (row) startBuddyNameEdit(row, draft.call, draft);
+      else buddyNameDraft = null;
+    }
   }
 
   // Hinweis „Buddy spricht auf TG …“ – antippen wechselt dorthin
@@ -280,13 +480,16 @@
     on(ev, fn) { if (hooks[ev]) hooks[ev].push(fn); },
     notice: (text) => showNotice(text),
     releasePtt: () => { if (pttDown) releasePtt(); },
+    customTgNames: noteCustomTgNames,
     sstvView: false,      // SSTV-Ansicht offen: Mikrofon-PTT gesperrt
+    sstvTx: false,        // eigene SSTV-Sendung läuft
     // Empfangston stumm schalten (key: Grund); Lautstärke-Regler bleibt unberührt
     muteRx(key, on) {
       const had = rxMutes.has(key);
       if (on === had) return;
       if (on) rxMutes.add(key); else rxMutes.delete(key);
-      if (gain && ctx) gain.gain.setTargetAtTime(rxGain(), ctx.currentTime, 0.02);
+      applyRxGain();
+      serialApplyOutputs();
     },
   };
   window.FMNW = FMNW;
@@ -381,9 +584,19 @@
       .catch(() => {});
   }
 
+  let defaultTg = null;
   function checkLogin() {
     fetch('/api/settings', { cache: 'no-store', credentials: 'same-origin' })
-      .then((r) => { if (r.status === 401) location.href = '/login'; })
+      .then((r) => {
+        if (r.status === 401) {
+          location.href = '/login';
+          return null;
+        }
+        return r.ok ? r.json() : null;
+      })
+      .then((body) => {
+        if (body && Number.isInteger(body.default_tg) && body.default_tg > 0) defaultTg = body.default_tg;
+      })
       .catch(() => {});
   }
 
@@ -392,6 +605,10 @@
       case 'state':
         st = msg;
         stAt = performance.now();
+        if (typeof st.tg === 'number') {
+          if (tgSeen !== null && tgSeen !== st.tg) prevTg = tgSeen;
+          tgSeen = st.tg;
+        }
         if (st.tg_name) names.set(st.tg, st.tg_name);
         if (st.tg_names && typeof st.tg_names === 'object') {
           for (const k of Object.keys(st.tg_names)) {
@@ -408,18 +625,29 @@
           showNotice('Echotest: TG ' + ECHO_TG + ' – kurz sprechen, danach hörst du dich selbst.');
         }
         render();
+        serialApplyOutputs();
+        serialFlushAfterSstv();
         break;
       case 'active':
         activeItems = Array.isArray(msg.items) ? msg.items : [];
         rememberNames(activeItems);
         renderActive();
         renderBuddyBar();
-        renderMonitor();
+        renderBuddyList();
+        paintMonitorLeds();
+        serialApplyOutputs();
         emit('active', activeItems);
         break;
-      case 'tglist':
-        emit('tglist', Array.isArray(msg.items) ? msg.items : []);
+      case 'tglist': {
+        const items = Array.isArray(msg.items) ? msg.items : [];
+        for (const it of items) {
+          if (Array.isArray(it) && typeof it[0] === 'number' && it[1]) names.set(it[0], String(it[1]));
+        }
+        emit('tglist', items);
+        buddyListKey = '';
+        renderBuddyList();
         break;
+      }
       case 'lastheard':
         lhItems = Array.isArray(msg.items) ? msg.items : [];
         rememberNames(lhItems);
@@ -449,10 +677,17 @@
     const pcm = new Int16Array(buf, 0, buf.byteLength >> 1);
     if (hooks.audio.length) emit('audio', pcm.slice());   // Kopie: buf geht an den Worklet
     let sum = 0;
-    for (let i = 0; i < pcm.length; i++) sum += pcm[i] * pcm[i];
-    const rms = Math.sqrt(sum / pcm.length) / 32768;
+    let peak = 0;
+    for (let i = 0; i < pcm.length; i++) {
+      const s = pcm[i] / 32768;
+      sum += s * s;
+      const a = Math.abs(s);
+      if (a > peak) peak = a;
+    }
+    const rms = Math.sqrt(sum / pcm.length);
     if (pttDown && !pttRefused) return;   // Halbduplex: während der eigenen Sendung kein Empfang
     rxLevel = Math.max(rxLevel, rms);
+    rxPeak = Math.max(rxPeak, peak);
     if (audioStarted && rxNode) rxNode.port.postMessage(buf, [buf]);
   }
 
@@ -580,10 +815,18 @@
     const scanOn = !!(st && st.scan && st.scan.enabled);
     $('k-scan').setAttribute('aria-pressed', scanOn ? 'true' : 'false');
     $('k-scan').textContent = scanOn ? 'Suchlauf an' : 'Suchlauf';
+    const recOn = !!(st && st.rec && st.rec.on);
+    if ($('k-rec')) {
+      $('k-rec').setAttribute('aria-pressed', recOn ? 'true' : 'false');
+      $('k-rec').setAttribute('aria-label', recOn ? 'Aufnahme an' : 'Aufnahme');
+      $('k-rec').title = recOn ? 'Aufnahme an' : 'Gespräch auf der aktuellen TG aufnehmen';
+    }
+    if ($('rec-stop')) $('rec-stop').classList.toggle('hidden', !(st && st.rec && st.rec.play));
     const ptt = $('ptt');
     ptt.disabled = !wsOpen;
     ptt.classList.toggle('on', pttDown);
-    ptt.textContent = pttDown && mine ? 'SENDET' : 'SENDEN';
+    const pttLabel = $('ptt-label');
+    if (pttLabel) pttLabel.textContent = pttDown && mine ? 'SENDET' : 'SENDEN';
 
     // eigene TG in „Jetzt aktiv“ hervorheben
     const cur = st ? st.tg : null;
@@ -591,6 +834,7 @@
       b.classList.toggle('own', Number(b.dataset.tg) === cur);
     }
     rcLeds();
+    serialApplyOutputs();
   }
 
   // --- Auge: Stationen auf der eingestellten TG -----------------------------
@@ -674,7 +918,7 @@
   function renderTgStations(msg) {
     const items = Array.isArray(msg.items) ? msg.items : [];
     const nm = tgName(msg.tg);
-    $('st-title').textContent = '👁 ' + items.length + ' Station' + (items.length === 1 ? '' : 'en') +
+    $('st-title').textContent = items.length + ' Station' + (items.length === 1 ? '' : 'en') +
       ' auf TG ' + msg.tg + (nm ? ' ' + nm : '');
     if (msg.known === false) $('st-title').textContent = 'Stationen auf TG ' + msg.tg;
     $('st-here-title').textContent = 'Auf dieser TG eingestellt: ' + items.length;
@@ -710,7 +954,7 @@
   function renderHistory() {
     const items = st && Array.isArray(st.history) ? st.history.slice(0, HIST_ROWS) : [];
     const tg = st && st.tg ? st.tg : null;
-    const key = tg + '|' + JSON.stringify(items) + '|' + JSON.stringify(st ? [st.buddies, st.buddy_switch] : null);
+    const key = tg + '|' + JSON.stringify(items) + '|' + JSON.stringify(st ? [st.buddies, st.buddy_switch, st.buddy_names] : null);
     if (key === histKey) return;
     histKey = key;
     const histLabel = document.querySelector('#hist-title .hist-title-text');
@@ -731,8 +975,10 @@
       const main = el('div', 'h-main');
       const top = el('div', 'h-top');
       top.appendChild(el('b', '', it.call || '?'));
-      const who = (it.name ? ' ' + it.name : '') + (it.own ? ' (ich)' : '');
-      if (who) top.appendChild(document.createTextNode(who));
+      const buddyName = it.own ? '' : buddyListName(it.call);
+      const shownName = buddyName || it.name || '';
+      if (shownName) top.appendChild(el('span', buddyName ? 'h-buddy-name' : '', ' ' + shownName));
+      if (it.own) top.appendChild(document.createTextNode(' (ich)'));
       main.appendChild(top);
       const sub = [];
       if (it.location) sub.push(it.location);
@@ -853,26 +1099,81 @@
     }
   }
 
+  function monitorTalking(tg) {
+    for (const it of activeItems) {
+      if (it && it.tg === tg) return true;
+    }
+    return !!(st && st.talker && st.talker.call && st.tg === tg);
+  }
+  function paintMonitorLeds() {
+    const ul = $('monitor');
+    if (!ul) return;
+    for (const b of ul.querySelectorAll('button.mon-row[data-tg]')) {
+      const tg = Number(b.dataset.tg);
+      const talking = monitorTalking(tg);
+      const led = b.querySelector('.mon-led');
+      if (led) led.classList.toggle('on', talking);
+      b.classList.toggle('talk', talking);
+      const label = talking
+        ? 'Auf TG ' + tg + ' wird gesprochen, Empfang auf diese TG stellen'
+        : 'Empfang auf diese TG stellen';
+      b.title = label;
+      b.setAttribute('aria-label', label);
+    }
+    orderMonitorRows();
+  }
+  function orderMonitorRows() {
+    const ul = $('monitor');
+    if (!ul || !st || !Array.isArray(st.monitor)) return;
+    const rank = new Map();
+    st.monitor.forEach((tg, i) => rank.set(Number(tg), i));
+    const items = [...ul.children];
+    const next = items.slice().sort((a, b) => {
+      const ta = Number((a.querySelector('button.mon-row[data-tg]') || { dataset: {} }).dataset.tg);
+      const tb = Number((b.querySelector('button.mon-row[data-tg]') || { dataset: {} }).dataset.tg);
+      const aa = monitorTalking(ta) ? 0 : 1;
+      const bb = monitorTalking(tb) ? 0 : 1;
+      if (aa !== bb) return aa - bb;
+      return (rank.has(ta) ? rank.get(ta) : 999) - (rank.has(tb) ? rank.get(tb) : 999);
+    });
+    let same = next.length === items.length;
+    if (same) {
+      for (let i = 0; i < next.length; i++) {
+        if (next[i] !== items[i]) { same = false; break; }
+      }
+    }
+    if (same) return;
+    const scrollTop = ul.scrollTop;
+    for (const li of next) ul.appendChild(li);
+    ul.scrollTop = scrollTop;
+  }
   function renderMonitor() {
     const mon = st && Array.isArray(st.monitor) ? st.monitor : [];
     const monLabel = document.querySelector('#mon-sum .mon-sum-text');
     if (monLabel) monLabel.textContent = 'Monitor';
     const ul = $('monitor');
+    const scrollTop = ul.scrollTop;
     ul.textContent = '';
     const cur = st ? st.tg : null;
-    for (const tg of mon) {
+    const ordered = [];
+    for (const tg of mon) if (monitorTalking(tg)) ordered.push(tg);
+    for (const tg of mon) if (!monitorTalking(tg)) ordered.push(tg);
+    for (const tg of ordered) {
       const li = el('li');
       const b = el('button', 'mon-row');
       b.type = 'button';
       b.dataset.tg = String(tg);
-      b.title = 'Empfang auf diese TG stellen';
-      b.setAttribute('aria-label', 'Empfang auf diese TG stellen');
       b.classList.toggle('on', tg === cur);
+      const led = el('span', 'mon-led');
+      led.setAttribute('aria-hidden', 'true');
+      b.appendChild(led);
       b.appendChild(el('span', 'mono', 'TG ' + tg));
       b.appendChild(el('span', 'grow', tgName(tg)));
       li.appendChild(b);
       ul.appendChild(li);
     }
+    paintMonitorLeds();
+    ul.scrollTop = scrollTop;
     const favs = st && Array.isArray(st.favorites) ? st.favorites : [];
     $('favs').textContent = favs.length ? 'Favoriten (◀ TG ▶): ' + favs.join(' · ') : 'Keine Favoriten eingestellt.';
   }
@@ -924,6 +1225,8 @@
       lastStatic = key;
       renderMonitor();
     }
+    renderBuddyList();
+    paintMonitorLeds();
   }
 
   // Pegelbalken
@@ -932,35 +1235,79 @@
     const db = 20 * Math.log10(rms);
     return Math.max(0, Math.min(100, (db + 50) * 2));
   }
-  let volMicLevel = 0;
+  function peakPct(peak) {
+    if (peak <= 0.0001) return 0;
+    if (peak >= 0.99) return 100;
+    const db = 20 * Math.log10(peak);
+    return Math.max(0, Math.min(100, (db + 50) * 2));
+  }
+  const BAR_FALL = 0.93;
+  const PEAK_FALL = 0.992;
+  let volMicPeak = 0;
+  let volMicPeakColor = '#2fbf55';
+  let volMicShown = 0;
+  let volRxShown = 0;
+  function peakZoneColor(pct) {
+    if (pct >= 88.889) return '#d63a3a';
+    if (pct >= 66.667) return '#e0b400';
+    return '#2fbf55';
+  }
+  function holdFall(shown, target, fall) {
+    if (target >= shown) return target;
+    return Math.max(target, shown * fall);
+  }
   function sampleMicLevel() {
     if (!micAnalyser || !micBuf || !micStream) return 0;
     micAnalyser.getFloatTimeDomainData(micBuf);
-    let sum = 0;
-    for (let i = 0; i < micBuf.length; i++) sum += micBuf[i] * micBuf[i];
-    return Math.sqrt(sum / micBuf.length);
+    let peak = 0;
+    for (let i = 0; i < micBuf.length; i++) {
+      const a = Math.abs(micBuf[i]);
+      if (a > peak) peak = a;
+    }
+    return peak;
   }
-  function paintVolMeter(barId, rms) {
+  function paintVolMeter(barId, pct) {
     const bar = $(barId);
     if (!bar) return;
-    const pct = meterPct(rms);
     bar.style.width = pct.toFixed(1) + '%';
     const meter = bar.parentElement;
     if (meter) meter.setAttribute('aria-valuenow', String(Math.round(pct)));
   }
+  function paintMicPeak(peakId, pct, color) {
+    const peak = $(peakId);
+    if (!peak) return;
+    peak.style.left = pct.toFixed(1) + '%';
+    if (color) peak.style.background = color;
+    peak.hidden = pct < 0.5;
+  }
   function paintVolMeters() {
     const dlg = $('vol-dialog');
-    if (!dlg || !dlg.open) return;
-    paintVolMeter('vol-rx-meter', rxLevel);
-    volMicLevel = Math.max(volMicLevel, sampleMicLevel());
-    paintVolMeter('vol-mic-meter', volMicLevel);
-    volMicLevel *= 0.88;
+    if (!dlg || !dlg.open) {
+      volMicPeak = 0;
+      volMicPeakColor = '#2fbf55';
+      volMicShown = 0;
+      volRxShown = 0;
+      return;
+    }
+    volRxShown = holdFall(volRxShown, peakPct(rxPeak), BAR_FALL);
+    paintVolMeter('vol-rx-meter', volRxShown);
+    const micPct = peakPct(sampleMicLevel());
+    volMicShown = holdFall(volMicShown, micPct, BAR_FALL);
+    paintVolMeter('vol-mic-meter', volMicShown);
+    if (micPct > volMicPeak) {
+      volMicPeak = micPct;
+      volMicPeakColor = peakZoneColor(micPct);
+    } else {
+      volMicPeak = Math.max(micPct, volMicPeak * PEAK_FALL);
+    }
+    paintMicPeak('vol-mic-peak', volMicPeak, volMicPeakColor);
   }
   function animate() {
     const level = (txConfirmed() || txPending()) ? micLevel : rxLevel;
     $('d-meter').style.width = meterPct(level).toFixed(1) + '%';
     paintVolMeters();
     rxLevel *= 0.88;
+    rxPeak *= 0.88;
     micLevel *= 0.88;
     requestAnimationFrame(animate);
   }
@@ -976,6 +1323,7 @@
 
   function flushRx() {
     rxLevel = 0;
+    rxPeak = 0;
     if (rxNode) rxNode.port.postMessage({ type: 'flush' });
   }
 
@@ -1035,6 +1383,8 @@
     devLabelled = labelled;
     const savedMic = lsGet(LS_MIC);
     const savedSpk = lsGet(LS_SPK);
+    if ($('vol-mic-sel')) fillSelect($('vol-mic-sel'), ins, savedMic, 'Mikrofon');
+    if ($('vol-spk-sel')) fillSelect($('vol-spk-sel'), outs, savedSpk, 'Lautsprecher');
     // Verschwundene Geräte nur nach der Freigabe erkennbar (vorher keine IDs/Namen)
     if (labelled && savedMic && !ins.some((d) => d.deviceId === savedMic)) {
       lsSet(LS_MIC, '');
@@ -1079,6 +1429,26 @@
     const msg = { type: 'filter', highpass: p.highpassHz, lowpass: p.lowpassHz };
     if (txNode) txNode.port.postMessage(msg);
     if (rxNode) rxNode.port.postMessage(msg);
+    applyTxEq();
+    applyTxDyn();
+  }
+
+  function applyTxEq() {
+    if (!txNode || !window.FMNW_TXEQ) return;
+    const api = window.FMNW_TXEQ;
+    const before = api.readCookie();
+    const p = api.forTransmit ? api.forTransmit(before) : before;
+    if (api.writeCookie && p.on !== before.on) api.writeCookie(p);
+    txNode.port.postMessage({ type: 'eq', on: p.on, bands: p.bands });
+  }
+
+  function applyTxDyn() {
+    if (!txNode || !window.FMNW_TXDYN) return;
+    const p = window.FMNW_TXDYN.readCookie();
+    txNode.port.postMessage({
+      type: 'dyn', gate: p.gate, gateDb: p.gateDb, gateMs: p.gateMs, comp: p.comp,
+      compDb: p.compDb, ratio: p.ratio, outDb: p.outDb,
+    });
   }
 
   function micFlagsSame(a, b) {
@@ -1118,10 +1488,13 @@
       node.connect(mute);
       mute.connect(ctx.destination);
       micAnalyser = ctx.createAnalyser();
-      micAnalyser.fftSize = 1024;
+      micAnalyser.fftSize = 256;
+      micAnalyser.smoothingTimeConstant = 0;
       micBuf = new Float32Array(micAnalyser.fftSize);
       txNode = node;
       applyToneFilter(prefs);
+      applyTxEq();
+      applyTxDyn();
     }
     if (micSource) micSource.disconnect();
     if (micStream) micStream.getTracks().forEach((t) => t.stop());
@@ -1130,7 +1503,9 @@
     if (!micGain) {
       micGain = ctx.createGain();
       micGain.connect(txNode);
-      micGain.connect(micAnalyser);
+      // Nach Hochpass, EQ, Noise Gate und Kompressor, damit die Anzeige
+      // bei geschlossenem Gate keinen Ausschlag mehr zeigt.
+      txNode.connect(micAnalyser);
     }
     micGain.gain.value = micGainValue();
     micSource.connect(micGain);
@@ -1151,19 +1526,23 @@
         updateMute();
         if (!ctx.audioWorklet) throw new Error('AudioWorklet fehlt – Seite über https:// öffnen');
         await ctx.audioWorklet.addModule('/static/rx-worklet.js');
-        await ctx.audioWorklet.addModule('/static/tx-worklet.js');
+        await ctx.audioWorklet.addModule('/static/tx-worklet.js?v=gate2');
         gain = ctx.createGain();
         gain.gain.value = rxGain();
+        recGain = ctx.createGain();
+        recGain.gain.value = savedVol() / 100;
         if (sinkMode === 'element') {
           // Ausgabe über ein <audio>-Element, dessen Ausgabegerät wählbar ist
           const dest = ctx.createMediaStreamDestination();
           gain.connect(dest);
+          recGain.connect(dest);
           sinkAudio = new Audio();
           sinkAudio.autoplay = true;
           sinkAudio.srcObject = dest.stream;
           sinkAudio.play().catch(() => {});
         } else {
           gain.connect(ctx.destination);
+          recGain.connect(ctx.destination);
         }
         rxNode = new AudioWorkletNode(ctx, 'rx-player', {
           numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1],
@@ -1222,11 +1601,18 @@
 
   function setupDevices() {
     sinkMode = detectSinkMode();
+    if (!sinkMode && $('vol-spk-sel')) {
+      $('vol-spk-sel').disabled = true;
+      if ($('vol-spk-note')) {
+        $('vol-spk-note').textContent = TXT_NO_SINK;
+        $('vol-spk-note').classList.remove('hidden');
+      }
+    }
     if (navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === 'function') {
       navigator.mediaDevices.addEventListener('devicechange', refreshDevices);
     }
     window.addEventListener('storage', (ev) => {
-      if (ev.key === 'fmnw-vol' && gain && ctx) gain.gain.setTargetAtTime(rxGain(), ctx.currentTime, 0.02);
+      if (ev.key === 'fmnw-vol') applyRxGain();
       if (ev.key === 'fmnw-mic-vol' && micGain && ctx) micGain.gain.setTargetAtTime(micGainValue(), ctx.currentTime, 0.02);
       if (ev.key === LS_SPK && audioStarted) applySink(lsGet(LS_SPK));
       if (ev.key === LS_MIC && micStream) openMic(lsGet(LS_MIC)).catch(() => showMicError(true));
@@ -1258,33 +1644,130 @@
     pttSent = false;
     pttRefused = false;
     flushRx();   // Halbduplex: gepufferten Empfang sofort verwerfen
+    serialApplyOutputs();
     render();
     if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {});
     const ok = await ensureMic();
     if (!pttDown || pttSource !== source) return;   // inzwischen losgelassen
     if (!ok || !wsOpen) {
       pttDown = false;
+      if (source === 'latch' || source === 'serial') {
+        pttLatched = false;
+        serialLatchWant = false;
+      }
       render();
       return;
     }
     send({ cmd: 'ptt', on: true });
     pttSent = true;
     pttSentAt = performance.now();
+    applyTxEq();
+    applyTxDyn();
     txNode.port.postMessage({ active: true });
     render();
   }
 
+  function pttLatchedNow() {
+    return pttLatched || serialLatchWant || pttSource === 'latch';
+  }
+
+  function serialLines() {
+    const api = window.FMNW_SERIAL;
+    return api && api.LINES ? api.LINES : ['clearToSend', 'dataSetReady', 'dataCarrierDetect', 'ringIndicator'];
+  }
+
+  function serialAnyPttLatch() {
+    const map = serialMap();
+    if (!map) return false;
+    return serialLines().some((k) => map[k] && map[k].action === 'ptt' && map[k].latch);
+  }
+
+  function syncSerialPttLatch(on) {
+    const api = window.FMNW_SERIAL;
+    if (!api || typeof api.readMap !== 'function' || typeof api.writeMap !== 'function') return;
+    const map = api.readMap();
+    let changed = false;
+    for (const k of serialLines()) {
+      if (!map[k] || map[k].action !== 'ptt') continue;
+      if (!!map[k].latch !== !!on) {
+        map[k].latch = !!on;
+        changed = true;
+      }
+    }
+    if (changed) api.writeMap(map);
+  }
+
+  function readPttLatchMode() {
+    let stored = null;
+    try { stored = localStorage.getItem(LS_PTT_LATCH); } catch (e) { stored = null; }
+    if (stored === '1' || stored === '0') return stored === '1';
+    return serialAnyPttLatch();
+  }
+
+  function paintPttMode() {
+    const mode = $('ptt-mode');
+    const hint = $('ptt-hint');
+    const holdHint = 'gedrückt halten · am PC: Leertaste';
+    const latchHint = 'antippen zum Senden · nochmal antippen beendet';
+    if (mode) {
+      mode.textContent = pttLatchMode ? 'Rasten' : 'Tasten';
+      mode.setAttribute('aria-pressed', pttLatchMode ? 'true' : 'false');
+      mode.title = pttLatchMode
+        ? 'Rasten: antippen sendet, nochmal antippen beendet'
+        : 'Tasten: gedrückt halten zum Senden';
+    }
+    if (hint) hint.textContent = pttLatchMode ? latchHint : holdHint;
+    const ptt = $('ptt');
+    if (ptt) ptt.title = pttLatchMode ? latchHint : holdHint;
+  }
+
+  function setPttLatchMode(on) {
+    pttLatchMode = !!on;
+    try { localStorage.setItem(LS_PTT_LATCH, pttLatchMode ? '1' : '0'); } catch (e) { /* ohne Speicher */ }
+    syncSerialPttLatch(pttLatchMode);
+    if (!pttLatchMode && pttLatchedNow()) releasePtt();
+    paintPttMode();
+    serialApplyOutputs();
+  }
+
+  function toggleLatchedPtt(source) {
+    if (pttLatchedNow()) {
+      releasePtt();
+      return;
+    }
+    if (pttDown) {
+      pttLatched = true;
+      serialLatchWant = true;
+      render();
+      return;
+    }
+    pttLatched = true;
+    serialLatchWant = true;
+    if (source === 'serial') trySerialPtt();
+    else pressPtt(source || 'latch');
+  }
+
   function releasePtt() {
-    if (!pttDown) return;
+    if (!pttDown && !pttLatched && !serialLatchWant) return;
     pttDown = false;
+    pttLatched = false;
+    serialLatchWant = false;
     pttSource = '';
     if (txNode) txNode.port.postMessage({ active: false });
     if (pttSent) send({ cmd: 'ptt', on: false });
     pttSent = false;
     pttRefused = false;
+    serialApplyOutputs();
     render();
   }
 
+  function dialogOpen() {
+    for (const id of ['tg-dialog', 'fav-dialog', 'vol-dialog', 'buddy-rm-dialog', 'sstv-dialog', 'st-dialog']) {
+      const dlg = $(id);
+      if (dlg && dlg.open) return true;
+    }
+    return false;
+  }
   function isTyping(t) {
     if ($('tg-dialog').open || $('fav-dialog').open) return true;
     if (!t || !t.tagName) return false;
@@ -1297,19 +1780,40 @@
 
   function setupPtt() {
     const ptt = $('ptt');
+    pttLatchMode = readPttLatchMode();
+    try { localStorage.setItem(LS_PTT_LATCH, pttLatchMode ? '1' : '0'); } catch (e) { /* ohne Speicher */ }
+    syncSerialPttLatch(pttLatchMode);
+    paintPttMode();
+    const mode = $('ptt-mode');
+    if (mode) {
+      mode.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      mode.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setPttLatchMode(!pttLatchMode);
+      });
+    }
     ptt.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.preventDefault();
+      if (pttLatchedNow() || pttLatchMode) {
+        toggleLatchedPtt('latch');
+        return;
+      }
       try { ptt.setPointerCapture(e.pointerId); } catch (err) { /* egal */ }
       pressPtt('pointer');
     });
-    const up = () => { if (pttSource === 'pointer') releasePtt(); };
+    const up = () => { if (!pttLatchMode && !pttLatchedNow() && pttSource === 'pointer') releasePtt(); };
     ptt.addEventListener('pointerup', up);
     ptt.addEventListener('pointercancel', up);
     ptt.addEventListener('lostpointercapture', up);
     ptt.addEventListener('pointerleave', (e) => {
       // Mit Pointer-Capture kommt pointerleave erst nach dem Loslassen;
       // ohne Capture beendet das Wegrutschen des Fingers die Sendung.
+      if (pttLatchMode) return;
       if (!ptt.hasPointerCapture || !ptt.hasPointerCapture(e.pointerId)) up();
     });
     ptt.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1318,28 +1822,35 @@
     document.addEventListener('keydown', (e) => {
       if (!isSpace(e) || isTyping(e.target)) return;
       e.preventDefault();
-      if (!e.repeat) pressPtt('key');
+      if (e.repeat) return;
+      if (pttLatchedNow() || pttLatchMode) toggleLatchedPtt('latch');
+      else pressPtt('key');
     });
     document.addEventListener('keyup', (e) => {
       if (!isSpace(e)) return;
       // Eine per Leertaste gestartete Sendung endet bei jedem Loslassen,
       // egal wo der Fokus inzwischen ist (z. B. offener TG-Dialog).
-      if (pttSource === 'key') {
+      if (!pttLatchMode && !pttLatchedNow() && pttSource === 'key') {
         e.preventDefault();
         releasePtt();
         return;
       }
       if (!isTyping(e.target)) e.preventDefault();
     });
-    // Fensterwechsel beendet Maus-/Tasten-Sendungen (das Loslassen käme nicht an);
-    // beim RC-28 meldet das Gerät das Loslassen selbst.
-    window.addEventListener('blur', () => { if (pttSource !== 'rc28') releasePtt(); });
+    // Fensterwechsel beendet gehaltene Maus-/Tasten-Sendungen (das Loslassen käme nicht an).
+    // Eingerastetes Senden, RC-28 und die serielle Taste bleiben.
+    window.addEventListener('blur', () => {
+      if (pttLatchedNow() || pttSource === 'rc28' || pttSource === 'serial') return;
+      releasePtt();
+    });
     window.addEventListener('pagehide', releasePtt);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
-        releasePtt();
-      } else if (ctx && ctx.state !== 'running') {
-        ctx.resume().catch(() => {});
+        if (!pttLatchedNow()) releasePtt();
+      } else {
+        applyTxEq();
+        applyTxDyn();
+        if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {});
       }
     });
   }
@@ -1389,6 +1900,37 @@
   }
 
   // --- Tasten und Dialog ---------------------------------------------------
+  let buddyRemoveCall = '';
+  function askBuddyRemove(call) {
+    const dlg = $('buddy-rm-dialog');
+    buddyRemoveCall = call || '';
+    if (!buddyRemoveCall) return;
+    const text = buddyRemoveCall + ' aus der Buddy-Liste löschen?';
+    if ($('buddy-rm-text')) $('buddy-rm-text').textContent = text;
+    if (!dlg || typeof dlg.showModal !== 'function') {
+      if (window.confirm(text)) send({ cmd: 'buddy_remove', call: buddyRemoveCall });
+      buddyRemoveCall = '';
+      return;
+    }
+    dlg.showModal();
+    if ($('buddy-rm-cancel')) $('buddy-rm-cancel').focus();
+  }
+  function setupBuddyRemove() {
+    const dlg = $('buddy-rm-dialog');
+    if (!dlg) return;
+    const close = () => {
+      buddyRemoveCall = '';
+      if (dlg.open) dlg.close();
+    };
+    if ($('buddy-rm-cancel')) $('buddy-rm-cancel').addEventListener('click', close);
+    if ($('buddy-rm-close')) $('buddy-rm-close').addEventListener('click', close);
+    if ($('buddy-rm-go')) $('buddy-rm-go').addEventListener('click', () => {
+      const call = buddyRemoveCall;
+      close();
+      if (call) send({ cmd: 'buddy_remove', call: call });
+    });
+    dlg.addEventListener('close', () => { buddyRemoveCall = ''; });
+  }
   function openTgDialog() {
     const dlg = $('tg-dialog');
     if (typeof dlg.showModal !== 'function') {
@@ -1417,6 +1959,8 @@
     $('k-scan').addEventListener('click', () =>
       send({ cmd: 'scan', enabled: !(st && st.scan && st.scan.enabled) }));
     setupVolDialog();
+    setupRec();
+    setupBuddyRemove();
     $('k-enter').addEventListener('click', openTgDialog);
     $('eye').addEventListener('click', () => { clearTimeout(hoverOpenT); openStations(false); });
     setupEyeHover();
@@ -1434,6 +1978,7 @@
       $('tg-dialog').close();
     });
     $('tg-cancel').addEventListener('click', () => $('tg-dialog').close());
+    $('tg-close').addEventListener('click', () => $('tg-dialog').close());
     $('active').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-tg]');
       if (b) send({ cmd: 'select_tg', tg: Number(b.dataset.tg) });
@@ -1468,6 +2013,94 @@
     mic.value = String(micPct);
     $('vol-rx-out').textContent = rxPct + ' %';
     $('vol-mic-out').textContent = micPct + ' %';
+    paintVolTx();
+  }
+
+  let volEqView = null;
+  function paintVolTx() {
+    const eqApi = window.FMNW_TXEQ;
+    const dynApi = window.FMNW_TXDYN;
+    if (eqApi && $('vol-eq')) {
+      const before = eqApi.readCookie();
+      const p = eqApi.forTransmit ? eqApi.forTransmit(before) : before;
+      if (eqApi.writeCookie && p.on !== before.on) eqApi.writeCookie(p);
+      $('vol-eq').checked = !!p.on;
+      if ($('vol-eq-opts')) $('vol-eq-opts').classList.toggle('hidden', !p.on);
+      if (volEqView) volEqView.set(p);
+      if (p.on && volEqView && volEqView.redraw) volEqView.redraw();
+    }
+    if (dynApi && $('vol-gate')) {
+      const p = dynApi.readCookie();
+      $('vol-gate').checked = !!p.gate;
+      $('vol-comp').checked = !!p.comp;
+      $('vol-gate-db').value = String(p.gateDb);
+      $('vol-gate-ms').value = String(p.gateMs);
+      $('vol-comp-db').value = String(p.compDb);
+      $('vol-comp-ratio').value = String(p.ratio);
+      $('vol-comp-out').value = String(p.outDb);
+      $('vol-gate-db-out').textContent = p.gateDb + ' dB';
+      $('vol-gate-ms-out').textContent = p.gateMs + ' ms';
+      $('vol-comp-db-out').textContent = p.compDb + ' dB';
+      $('vol-comp-ratio-out').textContent = p.ratio + ':1';
+      $('vol-comp-out-out').textContent = p.outDb + ' dB';
+      if ($('vol-gate-opts')) $('vol-gate-opts').classList.toggle('hidden', !p.gate);
+      if ($('vol-comp-opts')) $('vol-comp-opts').classList.toggle('hidden', !p.comp);
+    }
+  }
+
+  function readVolDyn() {
+    const api = window.FMNW_TXDYN;
+    const raw = {
+      gate: !!($('vol-gate') && $('vol-gate').checked),
+      gateDb: $('vol-gate-db') ? Number($('vol-gate-db').value) : -45,
+      gateMs: $('vol-gate-ms') ? Number($('vol-gate-ms').value) : 2,
+      comp: !!($('vol-comp') && $('vol-comp').checked),
+      compDb: $('vol-comp-db') ? Number($('vol-comp-db').value) : -18,
+      ratio: $('vol-comp-ratio') ? Number($('vol-comp-ratio').value) : 3,
+      outDb: $('vol-comp-out') ? Number($('vol-comp-out').value) : 0,
+    };
+    return api ? api.normalize(raw) : raw;
+  }
+
+  function saveVolDyn() {
+    const api = window.FMNW_TXDYN;
+    if (!api) return;
+    const next = readVolDyn();
+    api.writeCookie(next);
+    paintVolTx();
+    applyTxDyn();
+  }
+
+  function setupVolTx() {
+    const eqApi = window.FMNW_TXEQ;
+    const canvas = $('vol-eq-view');
+    const box = $('vol-eq');
+    if (eqApi && canvas && box && !volEqView) {
+      volEqView = eqApi.mount(canvas, (prefs) => {
+        const next = eqApi.normalize(prefs);
+        next.on = eqApi.shaped(next) ? true : !!box.checked;
+        if (next.on) box.checked = true;
+        eqApi.writeCookie(next);
+        applyTxEq();
+      });
+      box.addEventListener('change', () => {
+        const next = volEqView ? volEqView.prefs() : eqApi.readCookie();
+        next.on = !!box.checked;
+        if (eqApi.forTransmit) eqApi.forTransmit(next);
+        eqApi.writeCookie(next);
+        if (volEqView) volEqView.set(next);
+        paintVolTx();
+        applyTxEq();
+      });
+    }
+    if ($('vol-gate') && $('vol-comp')) {
+      $('vol-gate').addEventListener('change', saveVolDyn);
+      $('vol-comp').addEventListener('change', saveVolDyn);
+      for (const id of ['vol-gate-db', 'vol-gate-ms', 'vol-comp-db', 'vol-comp-ratio', 'vol-comp-out']) {
+        if ($(id)) $(id).addEventListener('input', saveVolDyn);
+      }
+    }
+    paintVolTx();
   }
 
   function applyVolSlider(kind, raw) {
@@ -1478,26 +2111,374 @@
       if (micGain && ctx) micGain.gain.setTargetAtTime(micGainValue(), ctx.currentTime, 0.02);
       if ($('vol-mic-out')) $('vol-mic-out').textContent = pct + ' %';
     } else {
-      if (gain && ctx) gain.gain.setTargetAtTime(rxGain(), ctx.currentTime, 0.02);
+      applyRxGain();
       if ($('vol-rx-out')) $('vol-rx-out').textContent = pct + ' %';
     }
+  }
+
+  function openVolDialog() {
+    const dlg = $('vol-dialog');
+    if (!dlg) return;
+    paintVolDialog();
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', '');
+    if (volEqView) volEqView.redraw();
+    refreshDevices();
+    // Mikrofon nur für die Pegelanzeige, gesendet wird dabei nichts.
+    ensureMic();
+  }
+
+  let recPick = '';
+  let recAskMode = '';
+  let recLocalSrc = null;
+  let recLocalName = '';
+  let recLocalGen = 0;
+
+  function recDuration(sec) {
+    sec = Math.max(0, Math.round(Number(sec) || 0));
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return m + ':' + String(s).padStart(2, '0');
+  }
+
+  function recWhen(stamp) {
+    const m = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$/.exec(stamp || '');
+    if (!m) return '';
+    return m[4] + ':' + m[5] + ':' + m[6] + ' · ' + m[3] + '.' + m[2] + '.' + m[1];
+  }
+
+  function recHead(item) {
+    const who = item.call ? item.call + ' · ' : '';
+    return who + 'TG ' + item.tg;
+  }
+
+  function recLabel(item) {
+    const when = recWhen(item.stamp);
+    return recHead(item) + (when ? ' · ' + when : '') + ' · ' + recDuration(item.duration_s);
+  }
+
+  function recAskHide() {
+    recAskMode = '';
+    $('rec-ask').classList.add('hidden');
+    $('rec-yes').classList.add('hidden');
+    $('rec-no').classList.add('hidden');
+    $('rec-yes').textContent = 'Ja, senden';
+    recAskPaint();
+  }
+
+  function recAskPaint() {
+    const list = $('rec-list');
+    if (!list) return;
+    [].forEach.call(list.querySelectorAll('.rec-row'), (row) => {
+      const on = recAskMode === 'delete' && row.dataset.name === recPick;
+      row.classList.toggle('rec-ask-del', on);
+    });
+  }
+
+  function recAskSend(name, label) {
+    recPick = name;
+    recAskMode = 'send';
+    const tg = st && st.tg ? st.tg : '';
+    $('rec-yes').textContent = 'Ja, senden';
+    $('rec-ask').textContent = label + ' auf TG ' + tg + ' senden?';
+    $('rec-ask').classList.remove('hidden');
+    $('rec-yes').classList.remove('hidden');
+    $('rec-no').classList.remove('hidden');
+    recAskPaint();
+  }
+
+  function recAskDelete(name) {
+    recPick = name;
+    recAskMode = 'delete';
+    $('rec-ask').classList.add('hidden');
+    $('rec-yes').classList.add('hidden');
+    $('rec-no').classList.add('hidden');
+    recAskPaint();
+  }
+
+  function recLocalPaint() {
+    const list = $('rec-list');
+    if (!list) return;
+    [].forEach.call(list.querySelectorAll('.rec-hear'), (btn) => {
+      const on = btn.dataset.name === recLocalName;
+      btn.classList.toggle('on', on);
+      btn.title = on ? 'Stopp' : 'Anhören';
+      btn.setAttribute('aria-label', on ? 'Stopp' : 'Anhören');
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      const play = btn.querySelector('.rec-hear-play');
+      const stop = btn.querySelector('.rec-hear-stop');
+      if (play) play.style.display = on ? 'none' : '';
+      if (stop) stop.style.display = on ? '' : 'none';
+    });
+  }
+
+  function recLocalStop() {
+    recLocalGen += 1;
+    const src = recLocalSrc;
+    recLocalSrc = null;
+    recLocalName = '';
+    if (src) {
+      src.onended = null;
+      try { src.stop(); } catch (e) { /* schon zu Ende */ }
+    }
+    if (window.FMNW) FMNW.muteRx('recplay', false);
+    recLocalPaint();
+  }
+
+  async function recLocalToggle(name) {
+    if (recLocalName === name) {
+      recLocalStop();
+      return;
+    }
+    recLocalStop();
+    const gen = recLocalGen;
+    try {
+      await startAudio();
+      if (gen !== recLocalGen) return;
+      if (!ctx || !recGain) {
+        showNotice('Ton konnte nicht gestartet werden');
+        return;
+      }
+      const res = await fetch('/api/recordings/' + encodeURIComponent(name), { cache: 'no-store' });
+      if (gen !== recLocalGen) return;
+      if (!res.ok) {
+        showNotice('Aufnahme nicht gefunden');
+        return;
+      }
+      const raw = await res.arrayBuffer();
+      if (gen !== recLocalGen) return;
+      const audio = await ctx.decodeAudioData(raw.slice(0));
+      if (gen !== recLocalGen) return;
+      if (ctx.state !== 'running') await ctx.resume();
+      if (gen !== recLocalGen) return;
+      const src = ctx.createBufferSource();
+      src.buffer = audio;
+      src.connect(recGain);
+      src.onended = () => {
+        if (recLocalSrc !== src) return;
+        recLocalSrc = null;
+        recLocalName = '';
+        if (window.FMNW) FMNW.muteRx('recplay', false);
+        recLocalPaint();
+      };
+      recLocalSrc = src;
+      recLocalName = name;
+      src.start();
+      FMNW.muteRx('recplay', true);
+      recLocalPaint();
+    } catch (e) {
+      if (gen !== recLocalGen) return;
+      recLocalStop();
+      showNotice('Aufnahme nicht gefunden');
+    }
+  }
+
+  function recHearButton(name) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'rec-hear';
+    btn.dataset.name = name;
+    btn.title = 'Anhören';
+    btn.setAttribute('aria-label', 'Anhören');
+    btn.setAttribute('aria-pressed', 'false');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    const play = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    play.setAttribute('class', 'rec-hear-play');
+    play.setAttribute('d', 'M8 5.4v13.2L19.2 12Z');
+    const stop = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    stop.setAttribute('class', 'rec-hear-stop');
+    stop.setAttribute('x', '7');
+    stop.setAttribute('y', '7');
+    stop.setAttribute('width', '10');
+    stop.setAttribute('height', '10');
+    stop.setAttribute('rx', '1');
+    stop.style.display = 'none';
+    svg.append(play, stop);
+    btn.appendChild(svg);
+    btn.addEventListener('click', () => recLocalToggle(name));
+    return btn;
+  }
+
+  async function recDelete() {
+    if (!recPick) return;
+    const name = recPick;
+    if (recLocalName === name) recLocalStop();
+    recAskHide();
+    try {
+      const res = await fetch('/api/recordings/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name, confirm: true }),
+      });
+      const body = await res.json();
+      if (!body || !body.ok) showNotice((body && body.error) || 'Aufnahme nicht gefunden');
+    } catch (e) {
+      showNotice('Aufnahme nicht gefunden');
+    }
+    recRefresh();
+  }
+
+  async function recRefresh() {
+    const list = $('rec-list');
+    const empty = $('rec-empty');
+    if (!list) return;
+    let items = [];
+    try {
+      const res = await fetch('/api/recordings', { cache: 'no-store' });
+      const body = await res.json();
+      items = body && Array.isArray(body.items) ? body.items : [];
+    } catch (e) {
+      items = [];
+    }
+    list.textContent = '';
+    empty.classList.toggle('hidden', items.length > 0);
+    if (recPick && !items.some((it) => it.name === recPick)) {
+      recPick = '';
+      recAskMode = '';
+    }
+    if (recLocalName && !items.some((it) => it.name === recLocalName)) recLocalStop();
+    items.forEach((it) => {
+      const row = document.createElement('div');
+      row.className = 'rec-row';
+      row.dataset.name = it.name;
+      row.setAttribute('role', 'listitem');
+      const label = recLabel(it);
+      const name = document.createElement('span');
+      name.className = 'rec-name';
+      const head = document.createElement('span');
+      head.className = 'rec-head';
+      head.textContent = recHead(it);
+      const when = document.createElement('span');
+      when.className = 'rec-when';
+      when.textContent = recWhen(it.stamp);
+      name.append(head, when);
+      const hear = recHearButton(it.name);
+      const dl = document.createElement('a');
+      dl.className = 'rec-dl';
+      dl.href = '/api/recordings/' + encodeURIComponent(it.name);
+      dl.setAttribute('download', it.name);
+      dl.title = 'Herunterladen';
+      dl.setAttribute('aria-label', 'Herunterladen');
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('aria-hidden', 'true');
+      svg.setAttribute('focusable', 'false');
+      const shaft = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      shaft.setAttribute('d', 'M12 4v10.2');
+      const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      arrow.setAttribute('d', 'M7.6 11.2 12 15.8l4.4-4.6');
+      const base = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      base.setAttribute('d', 'M5.5 19h13');
+      svg.append(shaft, arrow, base);
+      dl.appendChild(svg);
+      const sendBtn = document.createElement('button');
+      sendBtn.type = 'button';
+      sendBtn.className = 'rec-send';
+      sendBtn.title = 'Senden';
+      sendBtn.setAttribute('aria-label', 'Senden');
+      const sendSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      sendSvg.setAttribute('viewBox', '0 0 24 24');
+      sendSvg.setAttribute('aria-hidden', 'true');
+      sendSvg.setAttribute('focusable', 'false');
+      const mast = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      mast.setAttribute('d', 'M12 12.4V20');
+      const tip = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      tip.setAttribute('cx', '12');
+      tip.setAttribute('cy', '10.2');
+      tip.setAttribute('r', '1.7');
+      const waveIn = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      waveIn.setAttribute('d', 'M8.1 7.4a5 5 0 0 1 7.8 0');
+      const waveOut = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      waveOut.setAttribute('d', 'M5.4 4.8a8.6 8.6 0 0 1 13.2 0');
+      sendSvg.append(mast, tip, waveIn, waveOut);
+      sendBtn.appendChild(sendSvg);
+      sendBtn.addEventListener('click', () => recAskSend(it.name, label));
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'rec-del';
+      del.textContent = 'X';
+      del.title = 'Löschen';
+      del.setAttribute('aria-label', 'Löschen');
+      del.addEventListener('click', () => recAskDelete(it.name));
+      const ask = document.createElement('span');
+      ask.className = 'rec-ask-row';
+      const yes = document.createElement('button');
+      yes.type = 'button';
+      yes.className = 'btn';
+      yes.textContent = 'Löschen';
+      yes.addEventListener('click', () => {
+        recPick = it.name;
+        recDelete();
+      });
+      const no = document.createElement('button');
+      no.type = 'button';
+      no.className = 'btn';
+      no.textContent = 'Abbrechen';
+      no.addEventListener('click', recAskHide);
+      ask.append(yes, no);
+      row.append(name, hear, dl, del, sendBtn, ask);
+      list.appendChild(row);
+    });
+    recAskPaint();
+    recLocalPaint();
+  }
+
+  function setupRec() {
+    const rec = $('k-rec');
+    const open = $('k-recs');
+    const dlg = $('rec-dialog');
+    if (!rec || !open || !dlg) return;
+    rec.addEventListener('click', () => {
+      send({ cmd: 'rec', on: !(st && st.rec && st.rec.on) });
+    });
+    open.addEventListener('click', () => {
+      recAskHide();
+      recRefresh();
+      if (typeof dlg.showModal === 'function') dlg.showModal();
+      else dlg.setAttribute('open', '');
+    });
+    $('rec-close').addEventListener('click', () => { recLocalStop(); dlg.close(); });
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) { recLocalStop(); dlg.close(); } });
+    dlg.addEventListener('close', () => recLocalStop());
+    $('rec-no').addEventListener('click', recAskHide);
+    $('rec-yes').addEventListener('click', () => {
+      if (!recPick) return;
+      if (recAskMode === 'delete') {
+        recDelete();
+        return;
+      }
+      send({ cmd: 'rec_play', name: recPick, confirm: true });
+      recAskHide();
+    });
+    $('rec-stop').addEventListener('click', () => send({ cmd: 'rec_play_stop' }));
   }
 
   function setupVolDialog() {
     const btn = $('k-vol');
     const dlg = $('vol-dialog');
     if (!btn || !dlg) return;
-    btn.addEventListener('click', () => {
-      paintVolDialog();
-      if (typeof dlg.showModal === 'function') dlg.showModal();
-      else dlg.setAttribute('open', '');
-      // Mikrofon nur für die Pegelanzeige, gesendet wird dabei nichts.
-      ensureMic();
-    });
+    setupVolTx();
+    btn.addEventListener('click', openVolDialog);
     $('vol-close').addEventListener('click', () => dlg.close());
     dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
     $('vol-rx').addEventListener('input', () => applyVolSlider('rx', $('vol-rx').value));
     $('vol-mic').addEventListener('input', () => applyVolSlider('mic', $('vol-mic').value));
+    if ($('vol-mic-sel')) {
+      $('vol-mic-sel').addEventListener('change', () => {
+        lsSet(LS_MIC, $('vol-mic-sel').value);
+        if (micStream) openMic(lsGet(LS_MIC)).catch(() => showMicError(true));
+        else ensureMic();
+      });
+    }
+    if ($('vol-spk-sel')) {
+      $('vol-spk-sel').addEventListener('change', () => {
+        lsSet(LS_SPK, $('vol-spk-sel').value);
+        if (audioStarted) applySink(lsGet(LS_SPK));
+      });
+    }
     window.addEventListener('storage', (ev) => {
       if (dlg.open && (ev.key === 'fmnw-vol' || ev.key === 'fmnw-mic-vol')) paintVolDialog();
     });
@@ -1513,6 +2494,12 @@
 
   function rxGain() { return rxMutes.size ? 0 : savedVol() / 100; }
 
+  function applyRxGain() {
+    if (!ctx) return;
+    if (gain) gain.gain.setTargetAtTime(rxGain(), ctx.currentTime, 0.02);
+    if (recGain) recGain.gain.setTargetAtTime(savedVol() / 100, ctx.currentTime, 0.02);
+  }
+
   function savedMicVol() {
     try {
       const saved = localStorage.getItem('fmnw-mic-vol');
@@ -1521,7 +2508,7 @@
     return 100;
   }
 
-  function micGainValue() { return savedMicVol() / 100; }
+  function micGainValue() { return micMuted ? 0 : savedMicVol() / 100; }
 
   // --- Ton-Freigabe ohne Overlay --------------------------------------------
   // Browser lassen Ton oft erst nach einer Nutzeraktion zu. Die erste Aktion
@@ -1546,18 +2533,53 @@
 
   // --- Layout --------------------------------------------------------------
   function setupLayout() {
-    // Mobil zuerst eingeklappt, am PC aufgeklappt. Alle Listen bleiben einklappbar.
+    // Mobil zuerst eingeklappt, am PC aufgeklappt. Am Handy und am PC bleiben
+    // die Listen einklappbar. In der Tablet-Ansicht stehen sie links und rechts
+    // und bleiben offen, damit ein Klick auf die Kopfzeile den Inhalt nicht nimmt.
     const mq = window.matchMedia ? window.matchMedia('(min-width: 760px)') : null;
     const lists = ['hist', 'active-card', 'lh', 'mon', 'buddy-card'].map((id) => $(id)).filter((el) => el && el.tagName === 'DETAILS');
+    const host = document.querySelector('main.app');
+    const sideFixed = (list) => !!(host && host.classList.contains('tablet-on') && list.classList.contains('list-tablet'));
     const apply = () => {
-      const open = !!(mq && mq.matches);
-      for (const list of lists) list.open = open;
+      const tablet = !!(host && host.classList.contains('tablet-on'));
+      const open = tablet || !!(mq && mq.matches);
+      for (const list of lists) list.open = sideFixed(list) || open;
     };
     if (mq) {
       if (typeof mq.addEventListener === 'function') mq.addEventListener('change', apply);
       else if (typeof mq.addListener === 'function') mq.addListener(apply);
     }
     apply();
+    if (host) {
+      let tabletKey = host.classList.contains('tablet-on') ? '1' : '0';
+      new MutationObserver(() => {
+        const next = host.classList.contains('tablet-on') ? '1' : '0';
+        if (next === tabletKey) return;
+        tabletKey = next;
+        apply();
+      }).observe(host, { attributes: true, attributeFilter: ['class'] });
+    }
+    for (const list of lists) {
+      const sum = list.querySelector(':scope > summary');
+      if (!sum) continue;
+      list.addEventListener('toggle', () => {
+        if (sideFixed(list) && !list.open) list.open = true;
+      });
+      sum.addEventListener('click', (ev) => {
+        if (!sideFixed(list)) return;
+        if (ev.target instanceof Element && ev.target.closest('button')) return;
+        ev.preventDefault();
+      });
+      sum.addEventListener('keydown', (ev) => {
+        if (!sideFixed(list)) return;
+        if (ev.key !== 'Enter' && ev.key !== ' ') return;
+        if (ev.target instanceof Element && ev.target.closest('button')) return;
+        ev.preventDefault();
+      });
+      new MutationObserver(() => {
+        if (sideFixed(list)) list.open = true;
+      }).observe(list, { attributes: true, attributeFilter: ['class'] });
+    }
     // Hinweise per Tippen schließen
     $('notice').addEventListener('click', () => $('notice').classList.add('hidden'));
     $('mic-error').addEventListener('click', () => showMicError(false));
@@ -1627,6 +2649,440 @@
     rc.autoConnect();
   }
 
+  function serialMap() {
+    const api = window.FMNW_SERIAL;
+    return api && api.readMap ? api.readMap() : null;
+  }
+
+  function serialWantsTx() {
+    return serialLatchWant || serialHold.size > 0;
+  }
+
+  function recentActiveTgs() {
+    const now = Date.now() / 1000;
+    const seen = new Set();
+    for (const it of activeItems) {
+      if (typeof it.tg === 'number') seen.add(it.tg);
+    }
+    for (const it of lhItems) {
+      if (typeof it.tg === 'number' && it.ts && now - it.ts < SERIAL_RECENT_S) seen.add(it.tg);
+    }
+    return Array.from(seen).sort((a, b) => a - b);
+  }
+
+  function serialCycleTg(tgs, empty, dir) {
+    if (!tgs.length) {
+      showNotice(empty);
+      return;
+    }
+    const cur = st && typeof st.tg === 'number' ? st.tg : null;
+    const i = cur === null ? -1 : tgs.indexOf(cur);
+    const step = dir < 0 ? -1 : 1;
+    const next = i < 0
+      ? (step < 0 ? tgs[tgs.length - 1] : tgs[0])
+      : tgs[(i + step + tgs.length) % tgs.length];
+    send({ cmd: 'select_tg', tg: next });
+  }
+
+  function serialNextTg() {
+    serialCycleTg(recentActiveTgs(), 'Keine aktive TG in den letzten 10 Sekunden');
+  }
+
+  function serialPrevTg() {
+    serialCycleTg(recentActiveTgs(), 'Keine aktive TG in den letzten 10 Sekunden', -1);
+  }
+
+  function setupHotkeys() {
+    document.addEventListener('keydown', (e) => {
+      if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
+      if (isTyping(e.target) || dialogOpen()) return;
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        serialPrevTg();
+        return;
+      }
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        serialNextTg();
+        return;
+      }
+      const key = e.key.length === 1 ? e.key.toLowerCase() : '';
+      if (key === 'm') {
+        e.preventDefault();
+        const btn = $('k-fav-add');
+        if (btn && !btn.disabled) btn.click();
+      } else if (key === 's') {
+        e.preventDefault();
+        $('k-scan').click();
+      } else if (key === 't') {
+        e.preventDefault();
+        openTgDialog();
+      } else if (key === 'f') {
+        e.preventDefault();
+        openFavs();
+      } else if (key === 'l') {
+        e.preventDefault();
+        openVolDialog();
+      }
+    });
+  }
+
+  function recentBuddyTgs(starOnly) {
+    const now = Date.now() / 1000;
+    const seen = new Set();
+    const take = (it) => {
+      if (!it || typeof it.tg !== 'number' || !it.call) return;
+      if (starOnly ? buddySwitchOf(it.call) : !!buddyOf(it.call)) seen.add(it.tg);
+    };
+    for (const it of activeItems) take(it);
+    if (st && st.talker) take({ tg: st.tg, call: st.talker.call });
+    for (const it of lhItems) {
+      if (it && it.ts && now - it.ts < SERIAL_RECENT_S) take(it);
+    }
+    return Array.from(seen).sort((a, b) => a - b);
+  }
+
+  function activeFavoriteTgs() {
+    const favs = st && Array.isArray(st.favorites) ? st.favorites : [];
+    const live = new Set(recentActiveTgs());
+    return favs.filter((tg) => live.has(tg));
+  }
+
+  function serialHomeTg() {
+    if (!Number.isInteger(defaultTg) || defaultTg < 1) {
+      showNotice('Standard-TG ist noch nicht bekannt');
+      return;
+    }
+    if (st && st.tg === defaultTg) {
+      showNotice('Schon auf der Standard-TG ' + defaultTg + '.');
+      return;
+    }
+    send({ cmd: 'select_tg', tg: defaultTg });
+  }
+
+  function serialBackTg() {
+    if (!Number.isInteger(prevTg) || prevTg < 0) {
+      showNotice('Keine vorherige TG');
+      return;
+    }
+    send({ cmd: 'select_tg', tg: prevTg });
+  }
+
+  function serialMicMute() {
+    micMuted = !micMuted;
+    if (micGain && ctx) micGain.gain.setTargetAtTime(micGainValue(), ctx.currentTime, 0.02);
+    showNotice(micMuted ? 'Mikrofon stumm' : 'Mikrofon wieder an');
+  }
+
+  function serialSstvMute() {
+    const box = $('sstv-mute');
+    if (!box) {
+      showNotice('SSTV-Töne nicht verfügbar');
+      return;
+    }
+    box.checked = !box.checked;
+    box.dispatchEvent(new Event('change'));
+    showNotice(box.checked ? 'SSTV-Töne stumm' : 'SSTV-Töne wieder an');
+  }
+
+  function serialVolStep(dir) {
+    const cur = readVolPct('fmnw-vol', 70);
+    const next = Math.max(0, Math.min(200, cur + dir * 5));
+    applyVolSlider('rx', next);
+    const slider = $('vol-rx');
+    if (slider) slider.value = String(next);
+    showNotice('Lautstärke ' + next + ' %.');
+  }
+
+  const SERIAL_DBL_MS = 400;
+  const serialTap = {};
+  const serialDown = new Set();
+
+  function serialCfg(line) {
+    const map = serialMap();
+    if (map && map[line]) return map[line];
+    return { action: line === 'ringIndicator' ? 'off' : 'ptt', latch: false, double: 'off' };
+  }
+
+  function serialClearTaps() {
+    for (const line of Object.keys(serialTap)) {
+      clearTimeout(serialTap[line].timer);
+      delete serialTap[line];
+    }
+  }
+
+  function serialToggleLatch() {
+    serialNotice = '';
+    toggleLatchedPtt('serial');
+  }
+
+  let serialAfterSstv = null;
+  let serialAfterSstvTimer = 0;
+
+  function serialFlushAfterSstv() {
+    if (!serialAfterSstv) return;
+    if (st && st.sstv && st.sstv.in_session) return;
+    const run = serialAfterSstv;
+    serialAfterSstv = null;
+    if (serialAfterSstvTimer) clearTimeout(serialAfterSstvTimer);
+    serialAfterSstvTimer = 0;
+    run();
+  }
+
+  function serialRunAfterSstv(run) {
+    const sstv = window.FMNW_SSTV;
+    if (!(sstv && sstv.viewOn && typeof sstv.setView === 'function')) {
+      run();
+      return;
+    }
+    serialAfterSstv = run;
+    sstv.setView(false);
+    if (serialAfterSstvTimer) clearTimeout(serialAfterSstvTimer);
+    serialAfterSstvTimer = setTimeout(() => {
+      serialAfterSstvTimer = 0;
+      if (!serialAfterSstv) return;
+      const run = serialAfterSstv;
+      serialAfterSstv = null;
+      run();
+    }, 800);
+  }
+
+  function serialRunRadioAction(action) {
+    if (action === 'scan') {
+      send({ cmd: 'scan', enabled: !(st && st.scan && st.scan.enabled) });
+    } else if (action === 'next') {
+      serialNextTg();
+    } else if (action === 'favnext') {
+      send({ cmd: 'tg_step', dir: 1 });
+    } else if (action === 'favprev') {
+      send({ cmd: 'tg_step', dir: -1 });
+    } else if (action === 'favactive') {
+      serialCycleTg(activeFavoriteTgs(), 'Keine aktive Favoriten-TG in den letzten 10 Sekunden');
+    } else if (action === 'buddy') {
+      serialCycleTg(recentBuddyTgs(false), 'Kein aktiver Buddy in den letzten 10 Sekunden');
+    } else if (action === 'buddy2') {
+      serialCycleTg(recentBuddyTgs(true), 'Kein Buddy mit zwei Sternen in den letzten 10 Sekunden');
+    } else if (action === 'home') {
+      serialHomeTg();
+    } else if (action === 'back') {
+      serialBackTg();
+    }
+  }
+
+  function serialApplyAction(line, cfg, down, asDouble) {
+    const action = asDouble ? (cfg.double || 'off') : cfg.action;
+    const latch = action === 'ptt' && (asDouble || cfg.latch || pttLatchMode);
+    if (action === 'ptt' && latch) {
+      if (down) serialToggleLatch();
+      return;
+    }
+    if (action === 'ptt') {
+      if (down) serialHold.add(line);
+      else serialHold.delete(line);
+      if (!serialWantsTx()) {
+        serialNotice = '';
+        if (pttSource === 'serial') releasePtt();
+        return;
+      }
+      if (down) trySerialPtt();
+      return;
+    }
+    if (!down) return;
+    if (action === 'scan' || action === 'next' || action === 'favnext' || action === 'favprev'
+        || action === 'favactive' || action === 'buddy' || action === 'buddy2'
+        || action === 'home' || action === 'back') {
+      serialRunAfterSstv(() => serialRunRadioAction(action));
+      return;
+    }
+    if (action === 'mute') {
+      const on = !rxMutes.has('serial');
+      FMNW.muteRx('serial', on);
+      showNotice(on ? 'Empfang stumm' : 'Empfang wieder an');
+    } else if (action === 'micmute') {
+      serialMicMute();
+    } else if (action === 'sstvmute') {
+      serialSstvMute();
+    } else if (action === 'volup') {
+      serialVolStep(1);
+    } else if (action === 'voldown') {
+      serialVolStep(-1);
+    } else if (action === 'record') {
+      send({ cmd: 'rec', on: !(st && st.rec && st.rec.on) });
+    }
+  }
+
+  function serialLine(line, down) {
+    if (down) serialDown.add(line);
+    else serialDown.delete(line);
+    const cfg = serialCfg(line);
+    const dbl = cfg.double && cfg.double !== 'off' ? cfg.double : 'off';
+    if (dbl === 'off') {
+      serialApplyAction(line, cfg, down, false);
+      return;
+    }
+    if (!down) {
+      if (cfg.action === 'ptt' && !cfg.latch && serialHold.has(line)) serialApplyAction(line, cfg, false, false);
+      return;
+    }
+    const now = Date.now();
+    const tap = serialTap[line];
+    if (tap && now - tap.at <= SERIAL_DBL_MS) {
+      clearTimeout(tap.timer);
+      delete serialTap[line];
+      serialApplyAction(line, cfg, true, true);
+      return;
+    }
+    if (tap) clearTimeout(tap.timer);
+    serialTap[line] = {
+      at: now,
+      timer: setTimeout(() => {
+        delete serialTap[line];
+        const nowCfg = serialCfg(line);
+        if (nowCfg.action === 'ptt' && !nowCfg.latch && !pttLatchMode && !serialDown.has(line)) return;
+        serialApplyAction(line, nowCfg, true, false);
+      }, SERIAL_DBL_MS),
+    };
+  }
+
+  function trySerialPtt() {
+    const want = serialWantsTx();
+    if (!want || pttDown) return;
+    if (!wsOpen) {
+      if (serialNotice !== 'link') {
+        serialNotice = 'link';
+        showNotice('Senden nicht möglich: nicht verbunden');
+      }
+      return;
+    }
+    if (!ctx || ctx.state !== 'running') {
+      if (serialNotice !== 'audio') {
+        serialNotice = 'audio';
+        showNotice('Bitte einmal in die Seite klicken – erst dann sind Ton und Mikrofon frei.');
+      }
+      return;
+    }
+    serialNotice = '';
+    pressPtt('serial');
+  }
+
+  function sstvTalking() {
+    if (!st || st.state !== 'verbunden' || (st.tx && st.tx.active)) return false;
+    const sstv = st.sstv && typeof st.sstv === 'object' ? st.sstv : {};
+    const tgs = Array.isArray(sstv.tgs) ? sstv.tgs : [26599, 265990];
+    const act = sstv.activity && typeof sstv.activity === 'object' ? sstv.activity : null;
+    if (act) {
+      for (const tg of tgs) if (act[tg]) return true;
+      return false;
+    }
+    return !!sstv.busy;
+  }
+  const serialLedPrev = {
+    dataTerminalReady: { steady: false, blink: false, mode: 'off' },
+    requestToSend: { steady: false, blink: false, mode: 'off' },
+    txd: { steady: false, blink: false, mode: 'off' },
+  };
+
+  function serialPttRestBlink() {
+    if (!txConfirmed()) return false;
+    const maxS = st && st.tx ? st.tx.max_s : 0;
+    if (!maxS) return false;
+    return Math.max(0, maxS - txElapsed()) <= 15;
+  }
+
+  function serialApplyOutputs() {
+    const api = window.FMNW_SERIAL;
+    if (!serialPtt || !api || typeof api.signalOn !== 'function' || typeof api.ledMode !== 'function') return;
+    const map = serialMap();
+    const outs = map && map.outputs ? map.outputs : {};
+    const blinks = map && map.blinks ? map.blinks : {};
+    const own = st && st.callsign ? st.callsign : '';
+    const buddies = st && Array.isArray(st.buddies) ? st.buddies : [];
+    let buddyhold = false;
+    for (const call of buddies) {
+      if (buddyShown(call)) { buddyhold = true; break; }
+    }
+    const talker = st && st.talker && st.talker.call ? String(st.talker.call) : '';
+    const info = {
+      active: activeItems,
+      buddies: buddies,
+      buddySwitch: st && Array.isArray(st.buddy_switch) ? st.buddy_switch : [],
+      monitor: st && Array.isArray(st.monitor) ? st.monitor : [],
+      favoriteSwitch: st && Array.isArray(st.favorite_switch) ? st.favorite_switch : [],
+      own: own,
+      sstv: sstvTalking(),
+      mute: rxMutes.size > 0,
+      ptt: !pttRefused && (pttDown || pttLatched || serialLatchWant || serialHold.size > 0),
+      buddyhold: buddyhold,
+      scanhold: !!(st && st.scan && st.scan.holding_tg !== null && st.scan.holding_tg !== undefined),
+      sstvtx: !!(FMNW.sstvTx && txConfirmed()),
+      sstvmute: rxMutes.has('sstv'),
+      micmute: micMuted,
+      rx: !!(talker && (!own || baseCall(talker) !== baseCall(own))),
+      link: !!(wsOpen && st && st.state === 'verbunden' && st.link !== false),
+      scan: !!(st && st.scan && st.scan.enabled),
+    };
+    const restBlink = serialPttRestBlink();
+    const want = {};
+    for (const pin of ['dataTerminalReady', 'requestToSend', 'txd']) {
+      const steadyAct = outs[pin] || 'off';
+      let steady = api.signalOn(steadyAct, info);
+      let blink = api.signalOn(blinks[pin] || 'off', info);
+      if (steadyAct === 'ptt' && steady && restBlink) {
+        steady = false;
+        blink = true;
+      }
+      serialLedPrev[pin] = api.ledMode(steady, blink, serialLedPrev[pin]);
+      want[pin] = serialLedPrev[pin].mode;
+    }
+    serialPtt.wantOutputs(want);
+  }
+
+  function setupSerialPtt() {
+    const api = window.FMNW_SERIAL;
+    if (!api || !api.SerialPtt.supported()) return;
+    serialPtt = new api.SerialPtt({ onLine: serialLine, onOpen: serialApplyOutputs });
+    navigator.serial.addEventListener('connect', () => serialPtt.autoConnect());
+    navigator.serial.addEventListener('disconnect', (e) => {
+      serialPtt.lost(e.target);
+      serialClearTaps();
+      serialDown.clear();
+      serialLatchWant = false;
+      serialHold.clear();
+      if (pttSource === 'serial') releasePtt();
+    });
+    window.addEventListener('storage', (ev) => {
+      if (ev.key === LS_PTT_LATCH) {
+        const on = ev.newValue === '1';
+        if (on !== pttLatchMode) setPttLatchMode(on);
+        return;
+      }
+      if (ev.key !== api.LS_MAP && ev.key !== 'fmnw-serial-latch') return;
+      const map = serialMap();
+      if (map) {
+        for (const line of Array.from(serialHold)) {
+          if (!map[line] || map[line].action !== 'ptt' || map[line].latch || pttLatchMode) serialHold.delete(line);
+        }
+        const anyLatch = serialAnyPttLatch();
+        if (anyLatch !== pttLatchMode) {
+          pttLatchMode = anyLatch;
+          try { localStorage.setItem(LS_PTT_LATCH, pttLatchMode ? '1' : '0'); } catch (e) { /* ohne Speicher */ }
+          paintPttMode();
+        }
+        if (!anyLatch && !pttLatchMode) serialLatchWant = false;
+      }
+      if (!serialWantsTx() && (pttSource === 'serial' || pttLatchedNow()) && !serialHold.size) releasePtt();
+      serialApplyOutputs();
+    });
+    window.addEventListener('pagehide', () => { serialClearTaps(); if (serialPtt) serialPtt.close(); });
+    const again = (left) => {
+      serialPtt.autoConnect().then((ok) => {
+        if (!ok && left > 0 && api.SerialPtt.wanted()) setTimeout(() => again(left - 1), 250);
+      });
+    };
+    again(12);
+    setInterval(() => { trySerialPtt(); serialApplyOutputs(); }, 250);
+  }
+
   // --- Start -------------------------------------------------------------
   if (!micAvailable()) showMicError(true);
   setupLayout();
@@ -1648,16 +3104,36 @@
       return;
     }
     const b = e.target.closest('.buddy-rm');
-    if (b && b.dataset.call) send({ cmd: 'buddy_remove', call: b.dataset.call });
+    if (b && b.dataset.call) {
+      askBuddyRemove(b.dataset.call);
+      return;
+    }
+    const row = e.target.closest('.buddy-item');
+    const talkTg = row && row.dataset.tg ? Number(row.dataset.tg) : 0;
+    const edit = e.target.closest('.buddy-name-btn, .buddy-name-edit');
+    const note = e.target.closest('.buddy-note');
+    // Spricht der Buddy, wechselt ein Tipp auf die Zeile wie in der Monitor-Tabelle.
+    // Den Namen ändert dann nur der Knopf „Name“.
+    if (edit || (note && !talkTg)) {
+      const src = edit || note;
+      const call = (src.dataset && src.dataset.call) || (row && row.querySelector('.buddy-call')
+        ? row.querySelector('.buddy-call').textContent : '');
+      if (row && call) startBuddyNameEdit(row, call);
+      return;
+    }
+    if (talkTg && !(st && st.tg === talkTg)) send({ cmd: 'select_tg', tg: talkTg });
   });
   setupAudioUnlock();
   setupDevices();
   setupPtt();
+  setupHotkeys();
   setupRc28();
+  setupSerialPtt();
   render();
   renderActive();
   renderLastheard();
   connect();
+  loadCustomTgNames();
   showVersion();
   checkUpdate();
   setInterval(checkUpdate, UPDATE_POLL_MS);
