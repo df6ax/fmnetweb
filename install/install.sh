@@ -303,6 +303,16 @@ install_node() {
         || warn "Node.js nicht installierbar – SSTV-Bilder kommen dann nur bei offenem Browser an."
 }
 
+# lame wandelt Gesprächsaufnahmen in MP3 (32 kbit/s). Ohne bleiben sie WAV,
+# etwa achtmal so groß; alles andere geht.
+install_lame() {
+    if command -v lame >/dev/null 2>&1; then return 0; fi
+    info "lame für Gesprächsaufnahmen als MP3 installieren"
+    apt-get -o DPkg::Lock::Timeout=600 update -q || true
+    apt-get -o DPkg::Lock::Timeout=600 install -y -q --no-install-recommends lame \
+        || warn "lame nicht installierbar – Aufnahmen bleiben WAV-Dateien."
+}
+
 install_packages() {
     export DEBIAN_FRONTEND=noninteractive
     if packages_installed "${APT_PACKAGES[@]}"; then
@@ -759,6 +769,7 @@ do_install() {
     TMP="$(mktemp -d)"
     install_packages
     install_node
+    install_lame
     download_release
     # Alles Folgende bis stop_and_swap läuft, während die alte Version weiterläuft.
     create_user_and_dirs
