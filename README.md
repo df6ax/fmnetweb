@@ -73,6 +73,8 @@ python tools/devserver.py    # https://127.0.0.1:8443, Passwort: test
 python -m pytest
 ```
 
+Vor Änderungen bitte [`docs/ENTWICKLUNG.md`](docs/ENTWICKLUNG.md) lesen. Wichtigste Regel: Die Tonverarbeitung im Browser muss auf einem Raspberry Pi 3 in Echtzeit laufen.
+
 | Ordner | Inhalt |
 |---|---|
 | `fmnetweb/` | Dienst und Weboberfläche |

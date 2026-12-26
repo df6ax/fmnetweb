@@ -1,5 +1,14 @@
 [
   {
+    "build": 35, "version": "2.2.1", "date": "2026-12-26",
+    "de": [
+      "Empfang auf Raspberry Pi 3 und 4 wieder hörbar: Seit 2.2.0 brauchte der neue Klangfilter im Browser so viel Rechenzeit, dass kleine Geräte keinen Ton mehr ausgaben. Der Klang bleibt gleich, die Rechenlast ist etwa 40-mal kleiner"
+    ],
+    "en": [
+      "Receive audio works again on Raspberry Pi 3 and 4: since 2.2.0 the new sound filter in the browser needed so much processing time that small devices played no sound. The sound is unchanged, the processing load is about 40 times lower"
+    ]
+  },
+  {
     "build": 34, "version": "2.2.0", "date": "2026-12-24",
     "de": [
       "Wichtig: Dieses Update baut SvxLink neu. Meist dauert das nur wenige Minuten, auf manchen kleinen Geräten aber mehrere Stunden. Bitte nicht ausschalten, auch wenn die Seite „Keine Rückmeldung“ meldet; so lange läuft die alte Version weiter",

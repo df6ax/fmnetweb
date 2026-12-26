@@ -1,6 +1,6 @@
 # FMNetWeb – Anleitung
 
-Version 2.2.0 · Frank, DF6AX (Lamspringe) · Jörg, DK8DE  
+Version 2.2.1 · Frank, DF6AX (Lamspringe) · Jörg, DK8DE  
 Webseite: https://df6ax.de · Projekt-Download: https://df6ax.de/fmnetweb/  
 Copyright (C) 2026 Frank, DF6AX (https://df6ax.de) · Lizenz: GPL-2.0-or-later
 
@@ -168,7 +168,7 @@ Unten auf der Seite: "Speichern", "Verbindung testen" und "Echotest (TG 9990)".
 
 **Auf dem Handy**, von oben nach unten:
 
-1. Display mit Status, aktueller TG und dem, der gerade spricht. Oben rechts im Display steht ein Auge mit der Zahl der Stationen, die gerade auf deiner TG eingestellt sind. Oben links steht beim Empfang „RX“ und beim Senden „TX“, jeweils mit der Laufzeit des Durchgangs. Unten links steht beim Empfang, mit welchem Programm die Gegenstation sendet (z. B. SvxLink oder eine App), sofern sie das im Netz angibt. Die Versionsnummer von FMNetWeb steht oben in der Kopfzeile und in der Fußzeile, jeweils mit Build-Nummer (z. B. „2.2.0 · Build 34“), und unten rechts im Display. Auf sehr schmalen Handys entfällt sie oben in der Leiste.
+1. Display mit Status, aktueller TG und dem, der gerade spricht. Oben rechts im Display steht ein Auge mit der Zahl der Stationen, die gerade auf deiner TG eingestellt sind. Oben links steht beim Empfang „RX“ und beim Senden „TX“, jeweils mit der Laufzeit des Durchgangs. Unten links steht beim Empfang, mit welchem Programm die Gegenstation sendet (z. B. SvxLink oder eine App), sofern sie das im Netz angibt. Die Versionsnummer von FMNetWeb steht oben in der Kopfzeile und in der Fußzeile, jeweils mit Build-Nummer (z. B. „2.2.1 · Build 35“), und unten rechts im Display. Auf sehr schmalen Handys entfällt sie oben in der Leiste.
 2. Historie: die letzten 6 Durchgänge auf deiner TG mit Uhrzeit, Rufzeichen, Name, Ort, Entfernung, Locator und Dauer. Mit ☆ übernimmst du eine Station in die Buddy-Liste. Auf dem Handy zuerst eingeklappt, antippen zum Aufklappen.
 3. TG-Tasten: ◀ TG, ★ Favoriten, TG Speicher, TG eingeben, Suchlauf, Lautstärke, TG ▶.
 4. SENDEN.
