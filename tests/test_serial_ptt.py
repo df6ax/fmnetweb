@@ -193,9 +193,11 @@ def test_pages_load_serial_ptt():
     assert "wantOutputs" in devices and "ledTest" in devices
     assert "DTR dauer leuchten" in settings and "DTR blinken" in settings
     serial_src = (ROOT / "fmnetweb/static/serial_ptt.js").read_text(encoding="utf-8")
-    assert "break: !!level.txd" in serial_src
-    assert "writer.write(chunk)" in serial_src
-    assert "self.txdHeld()" in serial_src
+    assert "break: false" in serial_src
+    assert "writer.write" in serial_src
+    assert "TXD_QUEUE" in serial_src
+    assert "this.txdHeld()" in serial_src
+    assert "TXD_HOLD_MS" not in serial_src
     assert "api.ledMode(steady, blink, serialLedPrev[pin])" in app
     assert "<= 15" in app
     serial = (ROOT / "fmnetweb/static/serial_ptt.js").read_text(encoding="utf-8")
@@ -450,84 +452,173 @@ def test_app_double_click_uses_unthrottled_clock():
     assert "tab-funk" in app and "tab-sstv" in app
 
 
-def test_txd_break_is_set_again_while_held():
+def test_txd_steady_keeps_writing_zeros():
     r = run_js(FAKE + """(async () => {
   const p = fakePort(), d = make();
-  const breaks = [];
-  p.setSignals = async (v) => { if (v && Object.prototype.hasOwnProperty.call(v, 'break')) breaks.push(!!v.break); };
+  const writes = [];
+  const opened = p.open;
+  p.open = async () => {
+    await opened();
+    p.writable = { getWriter() {
+      return { write: async (chunk) => {
+        writes.push(chunk.length);
+        await wait(4);
+      }, releaseLock() {} };
+    } };
+  };
   await d.open(p);
   d.wantOutputs({ txd: 'steady' });
-  await wait(40);
-  const first = breaks.filter(Boolean).length;
-  await wait(400);
-  end([first >= 1, breaks.filter(Boolean).length > first, breaks[breaks.length - 1]]);
-})();""")
-    assert r == [True, True, True]
-
-
-def test_txd_sends_zeros_while_held_and_stops_when_off():
-    r = run_js(FAKE + """
-function attachWriter(p) {
-  const writes = [];
-  p.writable = { writes: writes, getWriter() {
-    return { write: async (chunk) => { writes.push(Array.from(chunk)); }, releaseLock() {} };
-  } };
-  return writes;
-}
-(async () => {
-  const p = fakePort(), d = make();
-  const writes = attachWriter(p);
-  await d.open(p);
-  d.wantOutputs({ txd: 'steady' });
-  await wait(40);
-  const on = writes.length;
-  const zeros = on > 0 && writes.every((c) => c.length === 8 && c.every((b) => b === 0));
-  d.wantOutputs({ txd: 'off' });
-  await wait(40);
-  const stopped = writes.length;
-  await wait(40);
-  end([on >= 1, zeros, writes.length === stopped]);
-})();""")
-    assert r == [True, True, True]
-
-
-def test_txd_blink_pauses_zeros_in_the_off_phase():
-    r = run_js(FAKE + """
-(async () => {
-  const p = fakePort(), d = make();
-  const writes = [];
-  p.writable = { getWriter() {
-    return { write: async (chunk) => { writes.push(chunk.length); }, releaseLock() {} };
-  } };
-  const breaks = [];
-  p.setSignals = async (v) => { if (v && Object.prototype.hasOwnProperty.call(v, 'break')) breaks.push(!!v.break); };
-  await d.open(p);
-  d.wantOutputs({ txd: 'blink' });
   await wait(40);
   const first = writes.length;
-  await wait(250);
-  const turned = writes.length;
   await wait(80);
-  const paused = writes.length;
-  const offBreak = breaks[breaks.length - 1];
-  await wait(250);
-  const again = writes.length;
-  end([first >= 1, paused - turned <= 1, offBreak === false, again > paused, breaks[breaks.length - 1] === true]);
+  const zeros = writes.every((n) => n === 128);
+  end([first >= 1, writes.length > first, zeros]);
 })();""")
-    assert r == [True, True, True, True, True]
+    assert r == [True, True, True]
 
 
-def test_txd_break_returns_after_read_error():
+def test_txd_steady_keeps_next_block_ready():
     r = run_js(FAKE + """(async () => {
   const p = fakePort(), d = make();
-  const breaks = [];
-  p.setSignals = async (v) => { if (v && Object.prototype.hasOwnProperty.call(v, 'break')) breaks.push(!!v.break); };
+  let active = 0, most = 0;
+  const opened = p.open;
+  p.open = async () => {
+    await opened();
+    p.writable = { getWriter() {
+      return { write: async () => {
+        active += 1;
+        if (active > most) most = active;
+        await wait(8);
+        active -= 1;
+      }, releaseLock() {} };
+    } };
+  };
   await d.open(p);
   d.wantOutputs({ txd: 'steady' });
   await wait(40);
-  const before = breaks.length;
+  end([most >= 4]);
+})();""")
+    assert r == [True]
+
+
+def test_txd_steady_stops_writing_when_off():
+    r = run_js(FAKE + """
+(async () => {
+  const p = fakePort(), d = make();
+  const writes = [];
+  const opened = p.open;
+  p.open = async () => {
+    await opened();
+    p.writable = { getWriter() {
+      return { write: async (chunk) => {
+        writes.push(chunk.length);
+        await wait(4);
+      }, releaseLock() {} };
+    } };
+  };
+  await d.open(p);
+  d.wantOutputs({ txd: 'steady' });
+  await wait(40);
+  const held = writes.length;
+  d.wantOutputs({ txd: 'off' });
+  await wait(20);
+  const stopped = writes.length;
+  await wait(60);
+  end([held >= 1, writes.length === stopped]);
+})();""")
+    assert r == [True, True]
+
+
+def test_txd_blink_writes_only_while_on():
+    r = run_js(FAKE + """
+(async () => {
+  const p = fakePort(), d = make();
+  const writes = [];
+  const opened = p.open;
+  p.open = async () => {
+    await opened();
+    p.writable = { getWriter() {
+      return { write: async (chunk) => {
+        writes.push(Date.now());
+        await wait(4);
+      }, releaseLock() {} };
+    } };
+  };
+  await d.open(p);
+  d.wantOutputs({ txd: 'blink' });
+  await wait(80);
+  const on = writes.length;
+  await wait(220);
+  const off = writes.length;
+  await wait(60);
+  const stillOff = writes.length;
+  await wait(220);
+  end([on >= 1, stillOff === off, writes.length > stillOff]);
+})();""")
+    assert r == [True, True, True]
+
+
+def test_txd_blink_keeps_going_when_window_is_in_background():
+    # Seiten-Zeitgeber stehen im Hintergrund still. Blinken und TXD müssen trotzdem weiterlaufen.
+    r = run_js(FAKE + """
+const realTimeout = setTimeout, realInterval = setInterval;
+let slow = false;
+globalThis.setTimeout = (f, ms) => realTimeout(() => { if (!slow) f(); }, ms);
+globalThis.setInterval = (f, ms) => realInterval(() => { if (!slow) f(); }, ms);
+const pause = (ms) => new Promise((r) => realTimeout(r, ms));
+globalThis.Worker = class {
+  constructor() { this.t = realInterval(() => this.onmessage && this.onmessage({}), 20); }
+  terminate() { clearInterval(this.t); }
+};
+document.hasFocus = () => !slow;
+(async () => {
+  const p = fakePort(), d = make();
+  const writes = [];
+  const opened = p.open;
+  p.open = async () => {
+    await opened();
+    p.writable = { getWriter() {
+      return { write: async () => {
+        writes.push(Date.now());
+        await pause(4);
+      }, releaseLock() {} };
+    } };
+  };
+  await d.open(p);
+  d.wantOutputs({ txd: 'blink' });
+  await pause(80);
+  slow = true;
+  show('hidden');
+  const writes0 = writes.length;
+  await pause(900);
+  const hidden = writes.slice(writes0);
+  slow = false;
+  show('visible');
+  end([hidden.length >= 2, hidden.length ? hidden[hidden.length - 1] - hidden[0] > 400 : false]);
+})();""")
+    assert r == [True, True]
+
+
+def test_txd_writes_continue_after_read_error():
+    r = run_js(FAKE + """(async () => {
+  const p = fakePort(), d = make();
+  const writes = [];
+  const opened = p.open;
+  p.open = async () => {
+    await opened();
+    p.writable = { getWriter() {
+      return { write: async (chunk) => {
+        writes.push(chunk.length);
+        await wait(4);
+      }, releaseLock() {} };
+    } };
+  };
+  await d.open(p);
+  d.wantOutputs({ txd: 'steady' });
+  await wait(40);
+  const before = writes.length;
   p.fail();
   await wait(40);
-  end([breaks.length > before, breaks[breaks.length - 1], p.opens]);
+  end([before >= 1, writes.length > before, p.opens]);
 })();""")
     assert r == [True, True, 1]

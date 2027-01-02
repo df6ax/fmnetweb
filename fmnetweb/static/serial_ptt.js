@@ -17,9 +17,10 @@
   const STABLE_N = 4;
   const DEBOUNCE_MS = 10;
   const SHORT_MS = 6;
-  const BAUD = 9600;
-  const TXD_CHUNK = 8;               // Nullbytes, solange TXD LOW sein soll
-  const TXD_CHUNK_MS = 9;            // 8 Byte bei 9600 Baud, 8N1
+  const BAUD = 115200;               // schnelle Nullbytes, damit TXD fast durchgehend LOW bleibt
+  const TXD_CHUNK = 128;             // kleiner Block, Blinken geht danach gleich wieder aus
+  const TXD_QUEUE = 4;               // mehrere Blöcke schon übergeben, sonst wird TXD zwischen ihnen HIGH
+  const TXD_ZEROS = new Uint8Array(TXD_CHUNK);
   const HANG_MS = 800;               // so lange darf eine Abfrage dauern
   const HANG_MAX = 2;                // danach wird der Anschluss neu geöffnet
   const BG_MS = 20;                  // Takt im Hintergrund
@@ -243,6 +244,17 @@
   function isHidden() {
     return !!(root.document && root.document.visibilityState === 'hidden');
   }
+  // Verdeckt oder ohne Fokus: der Browser darf die Zeitgeber der Seite bremsen.
+  // Im eigenen Thread gibt es kein Dokument, dort bleiben die Zeitgeber pünktlich.
+  function pageSlow() {
+    if (!root.document) return false;
+    if (isHidden()) return true;
+    try {
+      return typeof root.document.hasFocus === 'function' && !root.document.hasFocus();
+    } catch (e) {
+      return false;
+    }
+  }
 
   // Browser bremsen Zeitgeber in verdeckten Tabs auf einen Lauf je Sekunde, nach einigen
   // Minuten auf einen je Minute. Ein Worker läuft ungebremst und gibt dort den Takt.
@@ -309,9 +321,9 @@
     this.out = null;
     this.outBusy = false;
     this.outAgain = false;
-    this.txdHoldAt = 0;
     this.writer = null;
-    this.txdPump = 0;
+    this.txdPumping = false;
+    this.waits = [];
     this.blinkOn = false;
     this.blinkTimer = 0;
   }
@@ -359,7 +371,12 @@
         if (!port.readable && !port.writable) await port.open({ baudRate: BAUD });
         opened = true;
       } catch (e) {
-        await sleep(150);
+        try {
+          if (!port.readable && !port.writable) await port.open({ baudRate: 9600 });
+          opened = true;
+        } catch (e2) {
+          await sleep(150);
+        }
       }
     }
     if (!opened) return false;
@@ -376,13 +393,11 @@
     this.wantOut = blankOut();
     this.out = null;
     this.outAgain = false;
-    this.txdHoldAt = 0;
-    this.startRead(port);
     this.startWrite(port);
+    this.startRead(port);
     this.startPoll();
     // Adapter ziehen DTR und RTS beim Öffnen oft auf LOW. LED aus heißt HIGH.
-    // TXD liegt im Ruhezustand auf HIGH. LOW hält den Break, und Nullbytes halten den Pegel,
-    // falls der Adapter den Break wieder loslässt.
+    // TXD liegt im Ruhezustand auf HIGH. Solange die LED leuchten soll, folgen Nullbytes ohne Pause.
     await this.applyOutputs();
     if (this.h.onChange) this.h.onChange();
     if (this.h.onOpen) this.h.onOpen();
@@ -424,7 +439,11 @@
     this.applyOutputs();
   };
   SerialPtt.prototype.applyOutputs = async function () {
-    if (!this.port || typeof this.port.setSignals !== 'function') return;
+    if (!this.port) return;
+    if (typeof this.port.setSignals !== 'function') {
+      this.syncTxd();
+      return;
+    }
     if (this.outBusy) { this.outAgain = true; return; }
     const want = this.wantOut || blankOut();
     const level = {
@@ -436,7 +455,7 @@
         && this.out.dataTerminalReady === level.dataTerminalReady
         && this.out.requestToSend === level.requestToSend
         && this.out.txd === level.txd) {
-      this.holdTxd();
+      this.syncTxd();
       return;
     }
     this.outBusy = true;
@@ -446,7 +465,7 @@
       await port.setSignals({
         dataTerminalReady: !!level.dataTerminalReady,
         requestToSend: !!level.requestToSend,
-        break: !!level.txd,
+        break: false,
       });
       ok = true;
       if (this.port === port) {
@@ -455,10 +474,10 @@
           requestToSend: !!level.requestToSend,
           txd: !!level.txd,
         };
-        this.txdHoldAt = Date.now();
       }
     } catch (e) { /* Adapter ohne diese Ausgänge */ }
     this.outBusy = false;
+    this.syncTxd();
     if (this.outAgain) {
       this.outAgain = false;
       this.applyOutputs();
@@ -475,63 +494,64 @@
   SerialPtt.prototype.txdHeld = function () {
     return !!this.port && this.levelOf((this.wantOut || blankOut()).txd);
   };
-  // Solange TXD LOW sein soll, Nullbytes senden. Der Stoppbit bleibt kurz HIGH,
-  // der Break hält die Leitung dazwischen auf LOW. Beim Blinken pausiert das Senden
-  // in der Aus-Phase, damit TXD wieder auf HIGH geht.
   SerialPtt.prototype.startWrite = function (port) {
-    const gen = ++this.txdPump;
     this.writer = null;
+    this.txdPumping = false;
+    try {
+      if (port.writable && typeof port.writable.getWriter === 'function') {
+        this.writer = port.writable.getWriter();
+      }
+    } catch (e) { this.writer = null; }
+  };
+  // Break hält TXD nur auf manchen Adaptern ruhig auf LOW. Auf anderen bleibt die LED aus oder wird dunkel.
+  // Deshalb folgen Nullbytes. Mehrere Blöcke liegen schon bereit, sonst wird TXD zwischen den Blöcken wieder HIGH
+  // und die LED bleibt auf manchen Adaptern dunkel. Bei 115200 Baud ist das kurze Stoppbit für die LED unsichtbar.
+  // Die Schreibzusage läuft weiter, auch wenn das Fenster im Hintergrund liegt.
+  SerialPtt.prototype.syncTxd = function () {
+    if (!this.writer || this.txdPumping || !this.txdHeld()) return;
+    this.txdPumping = true;
+    const writer = this.writer;
+    const port = this.port;
     const self = this;
     (async () => {
-      let writer = null;
+      let queued = 0;
+      let failed = null;
+      let wake = null;
+      const finish = (err) => {
+        if (err && !failed) failed = err;
+        queued -= 1;
+        if (wake) {
+          const resume = wake;
+          wake = null;
+          resume();
+        }
+      };
+      const held = () => !failed && self.port === port && self.writer === writer && self.txdHeld();
       try {
-        if (port.writable && typeof port.writable.getWriter === 'function') writer = port.writable.getWriter();
-      } catch (e) { writer = null; }
-      self.writer = writer;
-      const chunk = new Uint8Array(TXD_CHUNK);
-      while (self.port === port && self.txdPump === gen) {
-        if (!writer || !self.txdHeld()) {
-          await sleep(TXD_CHUNK_MS);
-          continue;
+        while (held()) {
+          while (held() && queued < TXD_QUEUE) {
+            queued += 1;
+            try {
+              writer.write(TXD_ZEROS).then(() => finish(null), (err) => finish(err || true));
+            } catch (e) { finish(e || true); }
+          }
+          if (queued > 0) {
+            await new Promise((resolve) => {
+              if (!queued || failed || !self.txdHeld()) resolve();
+              else wake = resolve;
+            });
+          }
         }
-        const started = Date.now();
-        try {
-          await writer.write(chunk);
-        } catch (e) {
-          break;
+        while (queued > 0) {
+          await new Promise((resolve) => {
+            if (!queued) resolve();
+            else wake = resolve;
+          });
         }
-        const left = TXD_CHUNK_MS - (Date.now() - started);
-        if (left > 0 && self.txdHeld() && self.port === port && self.txdPump === gen) await sleep(left);
-      }
-      if (writer) {
-        try { writer.releaseLock(); } catch (e) { /* schon frei */ }
-      }
-      if (self.writer === writer) self.writer = null;
+      } catch (e) { /* Anschluss zu oder Schreibfehler */ }
+      if (self.writer === writer) self.txdPumping = false;
+      if (self.port === port && self.writer === writer && self.txdHeld()) self.syncTxd();
     })();
-  };
-  // TXD liegt nur auf LOW, solange der Break gehalten wird. Manche FT232-Treiber
-  // lassen ihn wieder los. Dann die LED erneut setzen, ohne DTR und RTS anzufassen.
-  SerialPtt.prototype.holdTxd = function (force) {
-    if (!this.port || typeof this.port.setSignals !== 'function') return;
-    if (this.outBusy) { this.outAgain = true; return; }
-    if (!this.txdHeld()) return;
-    const t = Date.now();
-    if (!force && this.txdHoldAt && t - this.txdHoldAt < 250) return;
-    this.txdHoldAt = t;
-    const port = this.port;
-    this.outBusy = true;
-    Promise.resolve(port.setSignals({ break: true })).then(() => {
-      this.outBusy = false;
-      if (this.port !== port) return;
-      if (this.outAgain) {
-        this.outAgain = false;
-        this.applyOutputs();
-      }
-    }, () => {
-      this.outBusy = false;
-      if (this.out) this.out.txd = false;
-      if (this.port === port) this.applyOutputs();
-    });
   };
   // Manche Adapter melden die Steuerleitungen erst, wenn der Port gelesen wird.
   // Nach einem Lesefehler (Break, Rahmenfehler, Überlauf) gibt der Browser einen neuen
@@ -551,12 +571,11 @@
               if (r.done) break;
             }
           } catch (e) {
-            // Break meldet der Leser als Fehler. Danach den TXD-Pegel erneut halten.
-            if (mine()) this.holdTxd(true);
+            // Lesefehler: der nächste Durchlauf holt einen neuen Datenstrom.
           }
           try { reader.releaseLock(); } catch (e) { /* schon frei */ }
         }
-        if (mine()) await sleep(100);
+        if (mine()) await this.pause(100);
       }
     })();
   };
@@ -580,21 +599,49 @@
     if (root.document) root.document.addEventListener('visibilitychange', wake);
     if (typeof root.addEventListener === 'function') {
       root.addEventListener('focus', wake);
+      root.addEventListener('blur', wake);
       root.addEventListener('pageshow', wake);
     }
   };
   SerialPtt.prototype.syncTicker = function () {
-    const want = !!this.port && isHidden();
-    if (want && !this.ticker) this.ticker = startTicker(BG_MS, () => this.beat());
-    else if (!want && this.ticker) {
+    const want = !!this.port && pageSlow();
+    if (want && !this.ticker) {
+      this.ticker = startTicker(BG_MS, () => this.beat());
+      // Leser und Blinken dürfen nicht in einem gebremsten Zeitgeber hängen.
+      if (this.ticker) this.wakeWaits();
+      if (this.ticker) this.beat();
+    } else if (!want && this.ticker) {
       this.ticker.stop();
       this.ticker = null;
+      if (this.port && this.tick && !this.timer && !this.busy) this.tick();
     }
   };
-  // Ein Takt im Hintergrund: abfragen, LEDs blinken lassen, Seite nachziehen.
+  SerialPtt.prototype.wakeWaits = function () {
+    const waits = this.waits;
+    this.waits = [];
+    for (const finish of waits) finish();
+  };
+  // Warten, ohne im Hintergrund am gebremsten Zeitgeber der Seite zu hängen.
+  SerialPtt.prototype.pause = function (ms) {
+    const self = this;
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        self.waits = self.waits.filter((wait) => wait !== finish);
+        resolve();
+      };
+      self.waits.push(finish);
+      if (self.port && (self.tick || self.ticker)) self.after(Math.max(0, ms), finish, true);
+      else sleep(ms).then(finish);
+    });
+  };
+  // Ein Takt im Hintergrund: abfragen, LEDs blinken lassen, TXD halten, Seite nachziehen.
   SerialPtt.prototype.beat = function () {
     if (!this.port || !this.tick || !this.ticker) return;
     const t = Date.now();
+    this.runJobs();
     if (this.blinkTimer && t - this.blinkAt >= BLINK_MS) this.blinkStep();
     if (t - this.beatAt >= BEAT_MS) {
       this.beatAt = t;
@@ -608,8 +655,8 @@
     this.tick();
   };
   // Wie setTimeout, läuft aber auch im verdeckten Tab pünktlich mit der Abfrage.
-  SerialPtt.prototype.after = function (ms, fn) {
-    const job = { at: Date.now() + ms, fn: fn };
+  SerialPtt.prototype.after = function (ms, fn, internal) {
+    const job = { at: Date.now() + ms, fn: fn, internal: !!internal };
     this.jobs.push(job);
     return job;
   };
@@ -778,9 +825,10 @@
     this.pressed = LINES.some((k) => this.down[k]);
     if (changed && this.h.onPtt) this.h.onPtt(this.pressed);
     if (changed && this.h.onChange) this.h.onChange();
-    this.holdTxd();
+    this.syncTxd();
     // Offener Doppelklick (jobs) wird vorher noch abgewartet.
-    if (this.stale && !this.jobs.length && !LINES.some((k) => this.down[k] || this.pending[k])) this.reopen();
+    // Pause-Aufträge von TXD und Leser zählen nicht als offener Doppelklick.
+    if (this.stale && !this.jobs.some((j) => !j.internal) && !LINES.some((k) => this.down[k] || this.pending[k])) this.reopen();
   };
   // Antwortet der Adapter dauerhaft träge, fallen kurze Drücke durch. Neu öffnen hilft.
   SerialPtt.prototype.noteSpeed = function (ms) {
@@ -813,6 +861,15 @@
     await this.close();
   };
   SerialPtt.prototype.close = async function () {
+    this.readGen += 1;
+    this.wakeWaits();
+    if (this.blinkTimer) root.clearInterval(this.blinkTimer);
+    this.blinkTimer = 0;
+    this.blinkOn = false;
+    const port = this.port;
+    const reader = this.reader;
+    const was = this.down || blankDown();
+    this.wantOut = blankOut();
     this.stopPoll();
     if (this.watch) root.clearInterval(this.watch);
     this.watch = 0;
@@ -823,19 +880,8 @@
     this.busy = false;
     this.hangs = 0;
     this.stale = false;
-    this.readGen += 1;
-    this.txdPump += 1;
     if (this.ticker) this.ticker.stop();
     this.ticker = null;
-    if (this.blinkTimer) root.clearInterval(this.blinkTimer);
-    this.blinkTimer = 0;
-    this.blinkOn = false;
-    const port = this.port;
-    const reader = this.reader;
-    const was = this.down || blankDown();
-    this.wantOut = blankOut();
-    const wrote = Date.now();
-    while (this.writer && Date.now() - wrote < 200) await sleep(10);
     if (port && typeof port.setSignals === 'function') {
       try {
         await limit(port.setSignals({ dataTerminalReady: false, requestToSend: false, break: false }), 500);
@@ -845,8 +891,12 @@
     this.out = null;
     this.outBusy = false;
     this.outAgain = false;
-    this.txdHoldAt = 0;
+    const writer = this.writer;
     this.writer = null;
+    this.txdPumping = false;
+    if (writer) {
+      try { writer.releaseLock(); } catch (e) { /* schon frei */ }
+    }
     this.reader = null;
     this.idle = null;
     this.samples = [];
