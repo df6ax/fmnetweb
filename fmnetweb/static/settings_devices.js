@@ -354,6 +354,9 @@
     volup: 'Erhöht die Empfangslautstärke um 5 Prozent.',
     voldown: 'Verringert die Empfangslautstärke um 5 Prozent.',
     record: 'Startet die Aufnahme des Empfangs auf der aktuellen TG. Der nächste Druck beendet sie.',
+    funk: 'Öffnet Funk.',
+    sstv: 'Öffnet SSTV.',
+    view: 'Wechselt zwischen Funk und SSTV.',
   };
   const LED_TIPS = {
     off: 'Diese LED bleibt aus.',
@@ -678,6 +681,10 @@
     window.addEventListener('pagehide', () => { clearLedTest(); dev.close(); });
     paintLedTest();
     dev.autoConnect().then(() => { paintSerial(dev); applyLedTest(); });
+    setInterval(() => {
+      if (dev.port) return;
+      dev.autoConnect().then(() => { paintSerial(dev); applyLedTest(); });
+    }, 1000);
   }
 
   function paintHz() {

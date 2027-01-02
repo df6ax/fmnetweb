@@ -192,7 +192,12 @@ def test_pages_load_serial_ptt():
     assert 'id="serial-dtr-blink-test"' in settings and 'id="serial-rts-blink-test"' in settings and 'id="serial-txd-blink-test"' in settings
     assert "wantOutputs" in devices and "ledTest" in devices
     assert "DTR dauer leuchten" in settings and "DTR blinken" in settings
-    assert "break: !!level.txd" in (ROOT / "fmnetweb/static/serial_ptt.js").read_text(encoding="utf-8")
+    serial_src = (ROOT / "fmnetweb/static/serial_ptt.js").read_text(encoding="utf-8")
+    assert "break: false" in serial_src
+    assert "writer.write" in serial_src
+    assert "TXD_QUEUE" in serial_src
+    assert "this.txdHeld()" in serial_src
+    assert "TXD_HOLD_MS" not in serial_src
     assert "api.ledMode(steady, blink, serialLedPrev[pin])" in app
     assert "<= 15" in app
     serial = (ROOT / "fmnetweb/static/serial_ptt.js").read_text(encoding="utf-8")
@@ -440,3 +445,180 @@ def test_app_double_click_uses_unthrottled_clock():
     assert "timer: serialPtt.after(SERIAL_DBL_MS" in app
     assert "onBeat: beat" in app
     assert "serialPtt = api.createPtt(" in app
+    assert "serialPtt.autoConnect();" in app
+    serial = (ROOT / "fmnetweb/static/serial_ptt.js").read_text(encoding="utf-8")
+    assert "'funk', 'sstv', 'view'" in serial
+    assert "action === 'funk' || action === 'sstv' || action === 'view'" in app
+    assert "tab-funk" in app and "tab-sstv" in app
+
+
+def test_txd_steady_keeps_writing_zeros():
+    r = run_js(FAKE + """(async () => {
+  const p = fakePort(), d = make();
+  const writes = [];
+  const opened = p.open;
+  p.open = async () => {
+    await opened();
+    p.writable = { getWriter() {
+      return { write: async (chunk) => {
+        writes.push(chunk.length);
+        await wait(4);
+      }, releaseLock() {} };
+    } };
+  };
+  await d.open(p);
+  d.wantOutputs({ txd: 'steady' });
+  await wait(40);
+  const first = writes.length;
+  await wait(80);
+  const zeros = writes.every((n) => n === 128);
+  end([first >= 1, writes.length > first, zeros]);
+})();""")
+    assert r == [True, True, True]
+
+
+def test_txd_steady_keeps_next_block_ready():
+    r = run_js(FAKE + """(async () => {
+  const p = fakePort(), d = make();
+  let active = 0, most = 0;
+  const opened = p.open;
+  p.open = async () => {
+    await opened();
+    p.writable = { getWriter() {
+      return { write: async () => {
+        active += 1;
+        if (active > most) most = active;
+        await wait(8);
+        active -= 1;
+      }, releaseLock() {} };
+    } };
+  };
+  await d.open(p);
+  d.wantOutputs({ txd: 'steady' });
+  await wait(40);
+  end([most >= 4]);
+})();""")
+    assert r == [True]
+
+
+def test_txd_steady_stops_writing_when_off():
+    r = run_js(FAKE + """
+(async () => {
+  const p = fakePort(), d = make();
+  const writes = [];
+  const opened = p.open;
+  p.open = async () => {
+    await opened();
+    p.writable = { getWriter() {
+      return { write: async (chunk) => {
+        writes.push(chunk.length);
+        await wait(4);
+      }, releaseLock() {} };
+    } };
+  };
+  await d.open(p);
+  d.wantOutputs({ txd: 'steady' });
+  await wait(40);
+  const held = writes.length;
+  d.wantOutputs({ txd: 'off' });
+  await wait(20);
+  const stopped = writes.length;
+  await wait(60);
+  end([held >= 1, writes.length === stopped]);
+})();""")
+    assert r == [True, True]
+
+
+def test_txd_blink_writes_only_while_on():
+    r = run_js(FAKE + """
+(async () => {
+  const p = fakePort(), d = make();
+  const writes = [];
+  const opened = p.open;
+  p.open = async () => {
+    await opened();
+    p.writable = { getWriter() {
+      return { write: async (chunk) => {
+        writes.push(Date.now());
+        await wait(4);
+      }, releaseLock() {} };
+    } };
+  };
+  await d.open(p);
+  d.wantOutputs({ txd: 'blink' });
+  await wait(80);
+  const on = writes.length;
+  await wait(220);
+  const off = writes.length;
+  await wait(60);
+  const stillOff = writes.length;
+  await wait(220);
+  end([on >= 1, stillOff === off, writes.length > stillOff]);
+})();""")
+    assert r == [True, True, True]
+
+
+def test_txd_blink_keeps_going_when_window_is_in_background():
+    # Seiten-Zeitgeber stehen im Hintergrund still. Blinken und TXD müssen trotzdem weiterlaufen.
+    r = run_js(FAKE + """
+const realTimeout = setTimeout, realInterval = setInterval;
+let slow = false;
+globalThis.setTimeout = (f, ms) => realTimeout(() => { if (!slow) f(); }, ms);
+globalThis.setInterval = (f, ms) => realInterval(() => { if (!slow) f(); }, ms);
+const pause = (ms) => new Promise((r) => realTimeout(r, ms));
+globalThis.Worker = class {
+  constructor() { this.t = realInterval(() => this.onmessage && this.onmessage({}), 20); }
+  terminate() { clearInterval(this.t); }
+};
+document.hasFocus = () => !slow;
+(async () => {
+  const p = fakePort(), d = make();
+  const writes = [];
+  const opened = p.open;
+  p.open = async () => {
+    await opened();
+    p.writable = { getWriter() {
+      return { write: async () => {
+        writes.push(Date.now());
+        await pause(4);
+      }, releaseLock() {} };
+    } };
+  };
+  await d.open(p);
+  d.wantOutputs({ txd: 'blink' });
+  await pause(80);
+  slow = true;
+  show('hidden');
+  const writes0 = writes.length;
+  await pause(900);
+  const hidden = writes.slice(writes0);
+  slow = false;
+  show('visible');
+  end([hidden.length >= 2, hidden.length ? hidden[hidden.length - 1] - hidden[0] > 400 : false]);
+})();""")
+    assert r == [True, True]
+
+
+def test_txd_writes_continue_after_read_error():
+    r = run_js(FAKE + """(async () => {
+  const p = fakePort(), d = make();
+  const writes = [];
+  const opened = p.open;
+  p.open = async () => {
+    await opened();
+    p.writable = { getWriter() {
+      return { write: async (chunk) => {
+        writes.push(chunk.length);
+        await wait(4);
+      }, releaseLock() {} };
+    } };
+  };
+  await d.open(p);
+  d.wantOutputs({ txd: 'steady' });
+  await wait(40);
+  const before = writes.length;
+  p.fail();
+  await wait(40);
+  end([before >= 1, writes.length > before, p.opens]);
+})();""")
+    assert r == [True, True, 1]
